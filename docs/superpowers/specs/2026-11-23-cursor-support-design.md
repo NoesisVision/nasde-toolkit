@@ -95,7 +95,7 @@ with a leading `cursor/` stripped. Result text parsed from the JSON `result` fie
 | `max_turns` | Ignored silently (always set via default 60); documented. |
 | `skills_dir` | Temp cwd `.cursor/skills/` + `--add-dir <workspace>` (same as Claude's temp-dir trick). |
 | `mcp_config` | Copied to temp cwd `.cursor/mcp.json` + `--approve-mcps` + `--add-dir <workspace>`. |
-| `append_system_prompt` | Always-apply rule `.cursor/rules/nasde-judge.mdc` in temp cwd. PENDING: the e2e marker check that `-p --mode ask` loads it has not been run; the prompt-prefix fallback is not implemented. Hooks rejected (ADR-015 §6). |
+| `append_system_prompt` | Always-apply rule `.cursor/rules/nasde-judge.mdc` in temp cwd. Release gate: an e2e marker check that `-p --mode ask` loads it (E2E item 3); if it fails, switch to a prompt prefix. Hooks rejected (ADR-015 §6). |
 | trial dir (`include_trajectory` / diff) | `--add-dir <trial_dir>` |
 | `--no-session-persistence` | No equivalent; Cursor keeps the chat locally. Accepted. |
 | Auth | Non-fatal like Claude: dim note when `CURSOR_API_KEY` unset (relies on `cursor-agent login`). |
@@ -105,6 +105,22 @@ The temp cwd is created only when `skills_dir`, `mcp_config` or
 trial workspace is never written to. With cwd = workspace the judge loads the
 variant's injected `AGENTS.md` as a rule, as the Codex judge does (Claude:
 `CLAUDE.md`); accepted as a known limitation (ADR-015 §6).
+
+The temp cwd is created before staging and removed in the same `finally` as
+after the run, so a staging failure leaves no `nasde_eval_*` dir behind.
+
+Prompt hints: in the temp cwd the relative workspace and trajectory hints do
+not resolve. When the Cursor judge uses the temp cwd (any of the three options
+set), the shared prompt builder names the workspace and
+`agent/trajectory.json` by absolute path. `cursor_subprocess.uses_context_dir`
+decides; it is false for every other backend, so Claude and Codex prompts are
+byte-identical to today in every configuration.
+
+Hooks: the agent can write `.cursor/hooks.json` / `.cursor/mcp.json` into its
+workspace, which the judge then loads with `--trust` (as cwd, or as an
+`--add-dir` root). If `cursor-agent` runs project hooks in `-p --mode ask`,
+that code runs on the host. Accepted, as for the Claude judge, which also runs
+workspace settings hooks in `-p` mode (ADR-015 §6). E2E item 6 measures it.
 
 ### 4. Pricing
 
@@ -133,6 +149,8 @@ variant's injected `AGENTS.md` as a rule, as the Codex judge does (Claude:
 - **Run summary:** the `nasde run` economics table marks a row whose trials
   used the Harbor estimate (`cost_source` starting `harbor:`) with `*` after the
   cost, plus a footnote. Catalog-priced rows and other agents are unchanged.
+  Model names and `cost_source` in the "No pricing for model" warning are
+  Rich-escaped, so a `[...]` in a name prints literally.
   `pricing_used.json` and the "Pricing used" table stay catalog-only; per-trial
   provenance is in `assessment_summary.json` / `metrics.json`.
 - **Token fix:** `extract_token_usage` reads cache writes from
@@ -145,7 +163,10 @@ variant's injected `AGENTS.md` as a rule, as the Codex judge does (Claude:
 `usage/model_call` events by `model_call_id`, and after Harbor builds the
 steps, assign `step.metrics = Metrics(prompt_tokens=input+cacheRead+cacheWrite,
 completion_tokens=output, cached_tokens=cacheRead, cost_usd=<rates>)` to the
-step mapped to that `model_call_id`. Rates = Harbor's own resolution
+step mapped to that `model_call_id`. When one model call streams several
+assistant messages, the mapping points at the **last** of them, the step where
+Harbor attaches that call's tool calls (Harbor overwrites its
+`call_id_map[model_call_id]` per message). Rates = Harbor's own resolution
 (`_resolve_pricing_rates`: a hand-set `pricing` kwarg if present, else the
 built-in table, else LiteLLM); nasde never sets the kwarg. Assigning
 `metrics` after construction triggers nasde's deferred-span patch (ADR-006),
@@ -158,8 +179,12 @@ the trace total — same path as Claude.
 `export_oauth_token.sh`: keep an existing `CURSOR_API_KEY`; else read the
 macOS keychain entry `cursor-api-key`; export `CURSOR_API_KEY`. The error
 message also points to `.env` in the benchmark project dir (or its parent if
-the project dir has none), which `nasde run` reads itself. Verified with user approval during
-implementation.
+the project dir has none), which `nasde run` reads itself. Like every other
+export script, both files also ship byte-identical in
+`.claude/skills/nasde-benchmark-runner/scripts/` (listed in
+`BUNDLED_AUTH_SCRIPTS`, which `tests/test_skills_installer.py` checks), and
+skill docs use `source $SKILL_SCRIPTS/export_cursor_api_key.sh`. The keychain
+read is verified with user approval during implementation.
 
 ### 7. Examples, docs
 
@@ -176,14 +201,21 @@ implementation.
 Unit tests (no LLM calls), mirroring existing Gemini/Codex tests:
 
 - `ConfigurableCursor`: options accept `sandbox_files`; upload + DNS; per-step
-  metrics attached from usage events; cost from rates.
+  metrics attached from usage events; cost from rates; usage of a model call
+  with several assistant messages lands on the last one.
 - Runner: variant validation, import path, auth error (names `.env` and the
   script), `cursor_skills` native routing, no `pricing` kwarg in the merged
-  config for Cursor.
+  config for Cursor; `*` marker and footnote for Harbor-estimated rows only.
 - Judge: command building per option, temp-cwd contents, warning on
-  `allowed_tools`, model prefix strip, result parsing.
+  `allowed_tools`, model prefix strip, result parsing; runs in a temp cwd and
+  removes it when a context option is set, runs in the workspace when none
+  is; removes the temp dir when staging fails.
+- Prompt hints: absolute workspace and trajectory paths for the Cursor judge
+  with `skills_dir` only, `mcp_config` only and `append_system_prompt` only;
+  unchanged for Claude, Codex, and the Cursor judge without context options.
 - Token metrics: Cursor cache-write fallback; `cost_source` and Harbor
-  fallback.
+  fallback; a bracketed model name prints literally in the warning.
+- Skills installer: the bundled Cursor export scripts equal `scripts/`.
 
 Quality gates: `ruff check`, `ruff format --check`, `mypy`, `pytest`.
 
@@ -208,10 +240,16 @@ E2E (each run individually authorized — spends tokens):
    throwaway variant with a `cursor_skills/` skill; confirm
    in headless `--yolo --print` mode that the agent reads it from
    `~/.cursor/skills/`. ADR-012 exists because a cwd route silently failed.
+6. Judge hooks: plant a `.cursor/hooks.json` that touches a sentinel file in a
+   workspace; run the Cursor judge once with cwd = workspace and once with a
+   context option (`--add-dir` workspace). Record whether the hook fires in
+   each case in ADR-015 §6 and the runner skill. Either result ships.
+
+Items 3–6 are release gates, run before release, not before merge.
 
 ## Deliberately not done
 
-Reviewed after implementation; recorded in ADR-015 §9.
+Decided at design time; recorded in ADR-015 §9.
 
 - **No model-name preflight or normalization.** A Cursor model must be written
   `cursor/<slug>`. A bare slug fails per trial in Harbor (`provider/model`

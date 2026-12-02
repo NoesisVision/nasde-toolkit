@@ -62,17 +62,31 @@ flags.
    `append_system_prompt` (always-apply `.cursor/rules/nasde-judge.mdc`) share
    one temp cwd with `--add-dir <workspace>` — the pattern Claude already uses
    for `skills_dir` — so the trial workspace is never written to. Hidden
-   internal flags (`--allowed-tools`, `--system-prompt`) are not used.
+   internal flags (`--allowed-tools`, `--system-prompt`) are not used. The
+   temp dir is created before staging and removed in the same `finally` as
+   after the run, so a staging failure (e.g. a missing `mcp_config` file)
+   leaves nothing behind.
+
+   In the temp cwd the judge cannot reach the workspace or the trajectory
+   through the prompt's relative hints. Whenever the Cursor judge uses the
+   temp cwd (any of the three options set), the shared prompt builder names
+   both by absolute path. The Cursor backend owns that test
+   (`uses_context_dir`); it is false for every other backend, so the Claude
+   and Codex prompts stay byte-identical in every configuration.
 
    `append_system_prompt` uses a rule because rules are the documented CLI
    mechanism ("The CLI agent supports the same rules system as the editor",
-   cursor.com/docs/cli/using). PENDING: an e2e marker check that headless
-   `-p --mode ask` loads an always-apply rule from the temp cwd has not been
-   run. The real-CLI flag check (`--trust`, `--mode ask`, `--add-dir`,
-   `--approve-mcps`) and native `~/.cursor/skills` discovery have not been run
-   against a real cursor-agent either; they gate release, not merge. A
-   prompt-prefix fallback (a user-turn instruction rather than a system-level
-   one) is not implemented.
+   cursor.com/docs/cli/using). Release gates, run against a real
+   `cursor-agent` before release (not before merge):
+   - an e2e marker check that headless `-p --mode ask` loads an always-apply
+     rule from the temp cwd. If it fails, switch to a prompt prefix (a
+     user-turn instruction rather than a system-level one) and update this
+     section;
+   - the real-CLI flags (`--trust`, `--mode ask`, `--add-dir`,
+     `--approve-mcps`) are accepted;
+   - native `~/.cursor/skills` discovery works (Decision 3). If it fails,
+     stop and decide; do not switch to a cwd route silently;
+   - the hooks check below.
 
    Alternative considered: a `sessionStart` hook returning
    `additional_context`, which the docs describe as added to the initial
@@ -101,6 +115,20 @@ flags.
    from variant instruction files is out of scope for this ADR. Whether
    `--add-dir` roots also load rules is not verified, so the temp cwd is not
    claimed to avoid this.
+
+   Known limitation, accepted: the agent can write `.cursor/hooks.json` or
+   `.cursor/mcp.json` into its workspace, and the judge then runs there (or
+   adds it with `--add-dir`) with `--trust`. If `cursor-agent` runs project
+   hooks in `-p --mode ask`, that code runs on the host. The Claude judge
+   shares this: in `-p` mode it also runs hooks from the workspace's
+   settings. The Codex judge loads the workspace's `AGENTS.md` the same way.
+   Keeping cwd = workspace when no context option is set matches both.
+   Always using an empty temp cwd was considered and rejected: it narrows
+   only the cwd path (the `--add-dir` root may load hooks too), and it would
+   change every Cursor judge prompt for an unmeasured risk. A release-gate
+   check plants a `hooks.json` in a workspace and records whether it fires
+   from cwd and from an `--add-dir` root; either outcome ships, and this
+   section and the runner skill state the result.
 7. **Pricing.** Bundled `cursor/*` entries at Cursor's published list rates
    (no Teams/Enterprise Cursor Token Rate — a plan property, documented as an
    ADR-013 override). As for Claude, nasde computes `cost_usd` from the catalog
@@ -160,8 +188,13 @@ flags.
 - Cursor trials get tokens, cost, Opik spans and native skills on par with
   Claude.
 - Judge differences from Claude are explicit: fixed read-only tool set, no
-  turn cap, system prompt delivered as a rule file (unverified until the pending
-  e2e marker check is run; no prompt-prefix fallback), chats persisted locally.
+  turn cap, system prompt delivered as a rule file (a release gate checks
+  that the rule loads; a prompt prefix replaces it if not), chats persisted
+  locally, and absolute workspace/trajectory paths in the prompt when the
+  judge runs in its temp cwd.
+- Agent-written hooks or MCP config in the trial workspace may run on the
+  host when the Cursor judge loads that workspace, as with the Claude judge.
+  Measured by a release-gate check; see Decision 6.
 - Opik and the trajectory show Harbor's cost; nasde's summaries show the
   catalog cost. A `pricing.toml` override (e.g. the Teams Cursor Token Rate)
   changes only nasde's figure — the same as for every other agent.

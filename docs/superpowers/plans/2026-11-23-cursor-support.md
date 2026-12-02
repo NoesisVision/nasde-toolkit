@@ -29,18 +29,30 @@
 | File | Action | Responsibility |
 |---|---|---|
 | `src/nasde_toolkit/token_metrics.py` | Modify | Cursor cache-write fallback; `cost_source`; Harbor-cost fallback for `cursor/*` |
-| `src/nasde_toolkit/evaluator.py` | Modify | `AssessmentSummary.cost_source` |
+| `src/nasde_toolkit/evaluator.py` | Modify | `AssessmentSummary.cost_source`; absolute workspace/trajectory paths in the judge prompt when the Cursor judge runs in its temp cwd |
 | `src/nasde_toolkit/results_exporter.py` | Modify | `metrics.json` `cost_source` |
 | `src/nasde_toolkit/pricing.toml` | Modify | 3 `cursor/*` entries + header note |
 | `src/nasde_toolkit/agents/configurable_cursor.py` | Create | Harbor `CursorCli` subclass |
-| `src/nasde_toolkit/runner.py` | Modify | `cursor` agent family wiring, auth |
+| `src/nasde_toolkit/runner.py` | Modify | `cursor` agent family wiring, auth, `*` marker for Harbor-estimated cost |
+| `src/nasde_toolkit/plugin_registration.py` | Modify | Docstrings name Cursor next to Codex/Gemini |
 | `src/nasde_toolkit/cli.py` | Modify | Agent label, `--effort` help, `--eval-backend cursor` |
-| `src/nasde_toolkit/evaluator_backends/cursor_subprocess.py` | Create | `cursor-agent -p` judge |
+| `src/nasde_toolkit/evaluator_backends/cursor_subprocess.py` | Create | `cursor-agent -p` judge; `uses_context_dir` |
 | `src/nasde_toolkit/evaluator_backends/__init__.py` | Modify | Register `cursor` backend |
 | `scripts/export_cursor_api_key.sh`, `.ps1` | Create | Export `CURSOR_API_KEY` |
+| `.claude/skills/nasde-benchmark-runner/scripts/export_cursor_api_key.sh`, `.ps1` | Create | Byte-identical bundled copies, like every other export script |
 | `examples/*/variants/cursor-vanilla/` | Create | Example variants |
 | Docs + skills + scaffold | Modify | User-facing documentation |
-| `tests/test_token_metrics.py`, `tests/test_configurable_cursor.py`, `tests/test_configurable_agents_options.py`, `tests/test_runner.py`, `tests/test_evaluator_backends.py`, `tests/test_pricing.py` | Modify/Create | Tests |
+| `tests/test_token_metrics.py`, `tests/test_configurable_cursor.py`, `tests/test_configurable_agents_options.py`, `tests/test_runner.py`, `tests/test_evaluator_backends.py`, `tests/test_evaluator.py`, `tests/test_pricing.py`, `tests/test_skills_installer.py`, `tests/test_runner_economics.py` | Modify/Create | Tests |
+
+## Review Focus
+
+Inputs no happy-path test exercises that would bite a user; each has a test in its owning task.
+
+1. A Cursor judge with only `append_system_prompt` or `mcp_config` set runs in an empty temp cwd: the prompt must name the workspace and trajectory by absolute path, or the judge scores an empty dir without error (Task 5: `test_resolve_artifacts_dir_*`, `test_resolve_trajectory_path_*`).
+2. Judge staging fails (e.g. `mcp_config` file missing): the error propagates and no `nasde_eval_*` dir is left behind (Task 5: `test_cursor_backend_removes_context_dir_when_staging_fails`).
+3. One model call streams several assistant messages: its usage lands on the last of them, where Harbor attaches the tool calls (Task 3: `test_usage_lands_on_last_assistant_step_of_a_shared_model_call`).
+4. A model name with `[...]` in the "no pricing" warning prints literally, not as Rich markup (Task 1: `test_harbor_fallback_warning_prints_bracketed_model_literally`).
+5. An agent-written `.cursor/hooks.json` in the trial workspace while the judge runs there with `--trust`: accepted risk (ADR-015 §6); whether it fires is measured, not assumed (Task 10 Step 8).
 
 ---
 
@@ -132,6 +144,16 @@ def test_build_trial_economics_unpriced_non_cursor_ignores_harbor_cost(tmp_path:
     econ = build_trial_economics(tmp_path, "claude-haiku-5-5", {})
     assert econ["cost_usd"] is None
     assert econ["cost_source"] is None
+
+
+def test_harbor_fallback_warning_prints_bracketed_model_literally(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _write_traj(tmp_path, CURSOR_TRAJ)
+    build_trial_economics(tmp_path, "cursor/[beta]-model", {})
+    out = capsys.readouterr().out
+    assert "[beta]" in out
+    assert "harbor:litellm" in out
 ```
 
 - [ ] **Step 2: Run to verify they fail**
@@ -152,6 +174,7 @@ Add imports and constants below the existing imports:
 
 ```python
 from rich.console import Console
+from rich.markup import escape
 
 console = Console()
 
@@ -217,9 +240,9 @@ def _harbor_estimated_economics(model: str, usage: TokenUsage, trajectory: dict)
     cost_usd = final_metrics.get("total_cost_usd")
     harbor_source = (final_metrics.get("extra") or {}).get("cost_source", "unknown")
     cost_source = f"harbor:{harbor_source}" if cost_usd is not None else None
+    outcome = f"using Harbor estimate ({escape(cost_source)})" if cost_source else "cost left unset"
     console.print(
-        f"  [yellow]No pricing for model {model!r} in pricing.toml — "
-        f"{'using Harbor estimate (' + cost_source + ')' if cost_source else 'cost left unset'}. "
+        f"  [yellow]No pricing for model {escape(repr(model))} in pricing.toml — {outcome}. "
         f"Add it to pricing.toml for catalog-priced cost.[/yellow]"
     )
     return {
@@ -490,7 +513,19 @@ def test_trajectory_steps_without_rates_have_tokens_but_no_cost() -> None:
 def test_user_steps_get_no_metrics() -> None:
     trajectory = _agent()._convert_events_to_trajectory(EVENTS)
     assert all(s.metrics is None for s in trajectory.steps if s.source == "user")
+
+
+def test_usage_lands_on_last_assistant_step_of_a_shared_model_call() -> None:
+    second_message = {**EVENTS[2], "message": {"role": "assistant", "content": [{"type": "text", "text": "more"}]}}
+    events = [*EVENTS[:3], second_message, EVENTS[3], EVENTS[-1]]
+    trajectory = _agent()._convert_events_to_trajectory(events)
+    first, second = [s for s in trajectory.steps if s.source == "agent"]
+    assert first.metrics is None
+    assert second.metrics is not None
+    assert second.metrics.prompt_tokens == 100 + 1_000 + 200
 ```
+
+Harbor's `_convert_events_to_trajectory` overwrites `call_id_map[model_call_id]` on every assistant message, so a model call's tool calls attach to its **last** assistant step; usage must land on the same step.
 
 Add Cursor to `AGENT_CASES` in `tests/test_configurable_agents_options.py`:
 
@@ -620,7 +655,7 @@ class ConfigurableCursor(CursorCli):
         thinking: list[CursorThinkingBlock],
     ) -> Step:
         if event.model_call_id is not None:
-            self._model_call_step_ids.setdefault(event.model_call_id, step_id)
+            self._model_call_step_ids[event.model_call_id] = step_id
         return super()._build_agent_step(event, step_id, thinking)
 
     def _apply_tool_call_event(self, event: CursorToolCall, step: Step) -> None:  # type: ignore[override]
@@ -846,6 +881,14 @@ Docstring/message updates (text only):
 - `_collect_native_skill_dirs`: mention `~/.cursor/skills` for Cursor alongside Codex/Gemini.
 - `_warn_if_skill_frontmatter_malformed`: `Codex/Gemini/Cursor may refuse to register the skill`.
 
+Sweep for every other agent-family enumeration the list above misses:
+
+```bash
+rg -n -i 'codex.{0,40}gemini|gemini.{0,40}codex' src/nasde_toolkit
+```
+
+Add Cursor wherever a hit lists the families (known: `plugin_registration.py` docstrings, the `_refresh_agent_skills` docstring). Leave hits that are not a list of families alone. Re-run; every remaining hit names Cursor or is not a family list.
+
 `_short_label`:
 
 ```python
@@ -881,7 +924,7 @@ Expected: PASS
 - [ ] **Step 6: Commit**
 
 ```bash
-git add src/nasde_toolkit/runner.py src/nasde_toolkit/cli.py tests/test_runner.py
+git add src/nasde_toolkit/runner.py src/nasde_toolkit/cli.py src/nasde_toolkit/plugin_registration.py tests/test_runner.py
 git commit -m "feat(runner): cursor agent family — auth, native skills"
 ```
 
@@ -893,16 +936,20 @@ git commit -m "feat(runner): cursor agent family — auth, native skills"
 - Create: `src/nasde_toolkit/evaluator_backends/cursor_subprocess.py`
 - Modify: `src/nasde_toolkit/evaluator_backends/__init__.py`
 - Modify: `src/nasde_toolkit/cli.py:85-93` (`_override_eval_judge`) and the `--eval-backend` option help text (search `eval-backend`)
-- Test: `tests/test_evaluator_backends.py`
+- Modify: `src/nasde_toolkit/evaluator.py` — the judge prompt's workspace and trajectory hints (`artifacts_dir` near `:309`, the `"../../agent/trajectory.json"` literal)
+- Test: `tests/test_evaluator_backends.py`, `tests/test_evaluator.py`
 
 **Interfaces:**
 - Consumes: `EvaluationConfig`, `AGENT_DIFF_FILENAME`, `claude_subprocess._extract_result_text`, `claude_subprocess._resolve_path`.
-- Produces: `CursorSubprocessBackend` (satisfies `EvaluatorBackend` protocol), `create_backend(EvaluationConfig(backend="cursor"))`.
+- Produces: `CursorSubprocessBackend` (satisfies `EvaluatorBackend` protocol), `create_backend(EvaluationConfig(backend="cursor"))`; `cursor_subprocess.uses_context_dir(eval_config: EvaluationConfig) -> bool` (true only for `backend == "cursor"` with `skills_dir`, `mcp_config` or `append_system_prompt` set); `evaluator._resolve_artifacts_dir(workspace_path: Path, eval_config: EvaluationConfig) -> str | None`; `evaluator._resolve_trajectory_path(workspace_path: Path, eval_config: EvaluationConfig) -> str`.
 
-- [ ] **Step 1: Write the failing tests** — append to `tests/test_evaluator_backends.py`:
+- [ ] **Step 1: Write the failing tests** — append to `tests/test_evaluator_backends.py` (add `asyncio`, `AsyncMock`, `patch` to its imports if missing):
 
 ```python
-from nasde_toolkit.evaluator_backends.cursor_subprocess import CursorSubprocessBackend
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+from nasde_toolkit.evaluator_backends.cursor_subprocess import CursorSubprocessBackend, uses_context_dir
 
 
 def test_create_backend_returns_cursor_when_configured() -> None:
@@ -950,12 +997,72 @@ def test_cursor_backend_command_includes_add_dir_for_agent_diff(tmp_path: Path) 
     assert cmd[cmd.index("--add-dir") + 1] == str(trial_dir)
 
 
+def _run_cursor_judge(
+    backend: CursorSubprocessBackend, workspace: Path, eval_config: EvaluationConfig, project_root: Path
+) -> AsyncMock:
+    with (
+        patch.object(backend, "validate_cli_installed"),
+        patch.object(backend, "_run_subprocess", new_callable=AsyncMock, return_value="{}") as run,
+    ):
+        asyncio.run(backend.run_evaluation("judge this", workspace, eval_config, project_root))
+    return run
+
+
 def test_cursor_backend_no_context_options_runs_in_workspace(tmp_path: Path) -> None:
-    cmd, temp_dir = CursorSubprocessBackend()._build_command_with_context(
-        workspace_path=tmp_path, eval_config=EvaluationConfig(), project_root=tmp_path, trial_dir=None
-    )
-    assert temp_dir is None
+    run = _run_cursor_judge(CursorSubprocessBackend(), tmp_path, EvaluationConfig(backend="cursor"), tmp_path)
+    cmd, cwd, _env = run.await_args.args
+    assert cwd == tmp_path
     assert "--add-dir" not in cmd
+
+
+def test_cursor_backend_context_option_runs_in_temp_cwd_and_removes_it(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    eval_config = EvaluationConfig(backend="cursor", append_system_prompt="Be strict.")
+
+    run = _run_cursor_judge(CursorSubprocessBackend(), workspace, eval_config, tmp_path)
+
+    cmd, cwd, _env = run.await_args.args
+    assert cwd != workspace
+    assert cwd.name.startswith("nasde_eval_")
+    assert cmd[cmd.index("--add-dir") + 1] == str(workspace)
+    assert not cwd.exists()
+
+
+def test_cursor_backend_removes_context_dir_when_staging_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context_dir = tmp_path / "nasde_eval_ctx"
+    context_dir.mkdir()
+    monkeypatch.setattr(
+        "nasde_toolkit.evaluator_backends.cursor_subprocess.tempfile.mkdtemp", lambda **_: str(context_dir)
+    )
+    backend = CursorSubprocessBackend()
+    eval_config = EvaluationConfig(backend="cursor", mcp_config="missing_mcp.json")
+
+    with (
+        patch.object(backend, "validate_cli_installed"),
+        patch.object(backend, "_run_subprocess", new_callable=AsyncMock) as run,
+        pytest.raises(FileNotFoundError),
+    ):
+        asyncio.run(backend.run_evaluation("judge this", tmp_path, eval_config, tmp_path))
+
+    run.assert_not_awaited()
+    assert not context_dir.exists()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{"skills_dir": "s"}, {"mcp_config": "m.json"}, {"append_system_prompt": "Be strict."}],
+)
+def test_uses_context_dir_for_each_context_option(options: dict[str, str]) -> None:
+    assert uses_context_dir(EvaluationConfig(backend="cursor", **options))
+    assert not uses_context_dir(EvaluationConfig(backend="claude", **options))
+    assert not uses_context_dir(EvaluationConfig(backend="codex", **options))
+
+
+def test_uses_context_dir_false_without_context_options() -> None:
+    assert not uses_context_dir(EvaluationConfig(backend="cursor"))
 
 
 def test_cursor_backend_context_dir_carries_skills_mcp_and_rule(tmp_path: Path) -> None:
@@ -969,12 +1076,13 @@ def test_cursor_backend_context_dir_carries_skills_mcp_and_rule(tmp_path: Path) 
     eval_config = EvaluationConfig(
         skills_dir="evaluator_skills", mcp_config="evaluator_mcp.json", append_system_prompt="Be strict."
     )
+    temp_dir = tmp_path / "nasde_eval_ctx"
+    temp_dir.mkdir()
 
-    cmd, temp_dir = CursorSubprocessBackend()._build_command_with_context(
-        workspace_path=workspace, eval_config=eval_config, project_root=tmp_path, trial_dir=None
+    cmd = CursorSubprocessBackend()._build_command_with_context(
+        workspace_path=workspace, eval_config=eval_config, project_root=tmp_path, trial_dir=None, context_dir=temp_dir
     )
 
-    assert temp_dir is not None
     assert (temp_dir / ".cursor" / "skills" / "my-skill" / "SKILL.md").exists()
     assert (temp_dir / ".cursor" / "mcp.json").read_text() == '{"mcpServers": {}}'
     rule = (temp_dir / ".cursor" / "rules" / "nasde-judge.mdc").read_text()
@@ -983,10 +1091,6 @@ def test_cursor_backend_context_dir_carries_skills_mcp_and_rule(tmp_path: Path) 
     assert "--approve-mcps" in cmd
     assert cmd[cmd.index("--add-dir") + 1] == str(workspace)
     assert not (workspace / ".cursor").exists()
-
-    import shutil
-
-    shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 def test_cursor_backend_warns_on_allowed_tools(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1001,10 +1105,53 @@ def test_cursor_backend_silent_without_allowed_tools(capsys: pytest.CaptureFixtu
     assert capsys.readouterr().out == ""
 ```
 
+Append to `tests/test_evaluator.py` (add the two helpers to its `from nasde_toolkit.evaluator import (...)` list):
+
+```python
+CONTEXT_OPTIONS = [{"skills_dir": "s"}, {"mcp_config": "m.json"}, {"append_system_prompt": "Be strict."}]
+
+
+@pytest.mark.parametrize("options", CONTEXT_OPTIONS)
+def test_resolve_artifacts_dir_absolute_for_cursor_context_dir(tmp_path: Path, options: dict[str, str]) -> None:
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend="cursor", **options)) == str(tmp_path)
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex", "cursor"])
+def test_resolve_artifacts_dir_unchanged_without_context_dir(tmp_path: Path, backend: str) -> None:
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend=backend)) is None
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend=backend, skills_dir="s")) == str(tmp_path)
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+@pytest.mark.parametrize("options", [{}, *CONTEXT_OPTIONS])
+def test_resolve_artifacts_dir_unchanged_for_other_backends(
+    tmp_path: Path, backend: str, options: dict[str, str]
+) -> None:
+    expected = str(tmp_path) if "skills_dir" in options else None
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend=backend, **options)) == expected
+
+
+@pytest.mark.parametrize("options", CONTEXT_OPTIONS)
+def test_resolve_trajectory_path_absolute_for_cursor_context_dir(tmp_path: Path, options: dict[str, str]) -> None:
+    workspace = tmp_path / "artifacts" / "workspace"
+    path = _resolve_trajectory_path(workspace, EvaluationConfig(backend="cursor", **options))
+    assert path == str(tmp_path / "agent" / "trajectory.json")
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex", "cursor"])
+@pytest.mark.parametrize("options", [{}, *CONTEXT_OPTIONS])
+def test_resolve_trajectory_path_relative_otherwise(tmp_path: Path, backend: str, options: dict[str, str]) -> None:
+    if backend == "cursor" and options:
+        pytest.skip("covered by the absolute-path test")
+    assert _resolve_trajectory_path(tmp_path, EvaluationConfig(backend=backend, **options)) == "../../agent/trajectory.json"
+```
+
+These pin the Review Focus item 1 and keep the Claude and Codex prompts byte-identical in every configuration.
+
 - [ ] **Step 2: Run to verify they fail**
 
-Run: `uv run pytest tests/test_evaluator_backends.py -q -k cursor`
-Expected: FAIL with `ModuleNotFoundError: ... cursor_subprocess`
+Run: `uv run pytest tests/test_evaluator_backends.py tests/test_evaluator.py -q -k "cursor or resolve_"`
+Expected: FAIL with `ModuleNotFoundError: ... cursor_subprocess` and `ImportError: cannot import name '_resolve_artifacts_dir'`
 
 - [ ] **Step 3: Implement** — create `src/nasde_toolkit/evaluator_backends/cursor_subprocess.py`:
 
@@ -1064,10 +1211,10 @@ class CursorSubprocessBackend:
         self.validate_cli_installed()
         self.validate_auth()
         self._warn_unsupported_options(eval_config)
-        cmd, temp_dir = self._build_command_with_context(workspace_path, eval_config, project_root, trial_dir)
-        cwd = temp_dir if temp_dir else workspace_path
+        temp_dir = Path(tempfile.mkdtemp(prefix="nasde_eval_")) if _has_context_options(eval_config) else None
         try:
-            return await self._run_subprocess([*cmd, "--", prompt], cwd, dict(os.environ))
+            cmd = self._build_command_with_context(workspace_path, eval_config, project_root, trial_dir, temp_dir)
+            return await self._run_subprocess([*cmd, "--", prompt], temp_dir or workspace_path, dict(os.environ))
         finally:
             if temp_dir:
                 shutil.rmtree(temp_dir, ignore_errors=True)
@@ -1103,19 +1250,19 @@ class CursorSubprocessBackend:
         eval_config: EvaluationConfig,
         project_root: Path,
         trial_dir: Path | None,
-    ) -> tuple[list[str], Path | None]:
+        context_dir: Path | None,
+    ) -> list[str]:
         cmd = self._build_command(eval_config, trial_dir)
-        if not (eval_config.skills_dir or eval_config.mcp_config or eval_config.append_system_prompt):
-            return cmd, None
-        temp_dir = Path(tempfile.mkdtemp(prefix="nasde_eval_"))
-        cursor_dir = temp_dir / ".cursor"
+        if context_dir is None:
+            return cmd
+        cursor_dir = context_dir / ".cursor"
         cursor_dir.mkdir()
         _stage_skills(eval_config, project_root, cursor_dir)
         if _stage_mcp_config(eval_config, project_root, cursor_dir):
             cmd.append("--approve-mcps")
         _stage_system_prompt_rule(eval_config, cursor_dir)
         cmd.extend(["--add-dir", str(workspace_path)])
-        return cmd, temp_dir
+        return cmd
 
     def _build_command(self, eval_config: EvaluationConfig, trial_dir: Path | None) -> list[str]:
         cmd = [
@@ -1160,6 +1307,15 @@ class CursorSubprocessBackend:
         return _extract_result_text(stdout_bytes.decode())
 
 
+def uses_context_dir(eval_config: EvaluationConfig) -> bool:
+    """True when the judge runs in a temp cwd, so the prompt must name the workspace by absolute path."""
+    return eval_config.backend == "cursor" and _has_context_options(eval_config)
+
+
+def _has_context_options(eval_config: EvaluationConfig) -> bool:
+    return bool(eval_config.skills_dir or eval_config.mcp_config or eval_config.append_system_prompt)
+
+
 def _stage_skills(eval_config: EvaluationConfig, project_root: Path, cursor_dir: Path) -> None:
     if not eval_config.skills_dir:
         return
@@ -1183,7 +1339,29 @@ def _stage_system_prompt_rule(eval_config: EvaluationConfig, cursor_dir: Path) -
     (rules_dir / "nasde-judge.mdc").write_text(_JUDGE_RULE_TEMPLATE.format(prompt=eval_config.append_system_prompt))
 ```
 
-The rule route is confirmed by the marker check in Task 9 Step 5. If that check fails, replace `_stage_system_prompt_rule` with a prompt prefix: `run_evaluation` sends `f"{eval_config.append_system_prompt}\n\n{prompt}"` and no `.cursor/rules/` dir is staged; update the docstring, the `..._carries_skills_mcp_and_rule` test and ADR-015 §6 to match. Hooks are not an option (ADR-015 §6).
+The rule route is confirmed by the marker check in Task 10 Step 5. If that check fails, replace `_stage_system_prompt_rule` with a prompt prefix: `run_evaluation` sends `f"{eval_config.append_system_prompt}\n\n{prompt}"` and no `.cursor/rules/` dir is staged; update the docstring, the `..._carries_skills_mcp_and_rule` test and ADR-015 §6 to match. Hooks are not an option (ADR-015 §6).
+
+`src/nasde_toolkit/evaluator.py` — the judge in a temp cwd cannot reach the workspace or trajectory through the relative hints, so the prompt builder names them by absolute path, only in that case (ADR-015 §6). Add near the prompt builder:
+
+```python
+from nasde_toolkit.evaluator_backends.cursor_subprocess import uses_context_dir
+
+_RELATIVE_TRAJECTORY_PATH = "../../agent/trajectory.json"
+
+
+def _resolve_artifacts_dir(workspace_path: Path, eval_config: EvaluationConfig) -> str | None:
+    if eval_config.skills_dir or uses_context_dir(eval_config):
+        return str(workspace_path)
+    return None
+
+
+def _resolve_trajectory_path(workspace_path: Path, eval_config: EvaluationConfig) -> str:
+    if uses_context_dir(eval_config):
+        return str((workspace_path / _RELATIVE_TRAJECTORY_PATH).resolve())
+    return _RELATIVE_TRAJECTORY_PATH
+```
+
+Replace `artifacts_dir = str(workspace_path) if eval_config.skills_dir else None` (near `:309`) with `artifacts_dir = _resolve_artifacts_dir(workspace_path, eval_config)`, and the `"../../agent/trajectory.json"` literal in the trajectory hint with `_resolve_trajectory_path(workspace_path, eval_config)`; thread `eval_config`/`workspace_path` to that call site if it lacks them. Check with `rg -n 'agent/trajectory.json' src/nasde_toolkit/evaluator.py` that no other literal remains. If the import is circular, import `uses_context_dir` inside the two helpers.
 
 `src/nasde_toolkit/evaluator_backends/__init__.py` — add before `else:` and update the error:
 
@@ -1218,7 +1396,7 @@ Expected: PASS
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/nasde_toolkit/evaluator_backends/ src/nasde_toolkit/cli.py tests/test_evaluator_backends.py
+git add src/nasde_toolkit/evaluator_backends/ src/nasde_toolkit/evaluator.py src/nasde_toolkit/cli.py tests/test_evaluator_backends.py tests/test_evaluator.py
 git commit -m "feat(evaluator): cursor judge backend (cursor-agent -p --mode ask)"
 ```
 
@@ -1229,8 +1407,22 @@ git commit -m "feat(evaluator): cursor judge backend (cursor-agent -p --mode ask
 **Files:**
 - Create: `scripts/export_cursor_api_key.sh`
 - Create: `scripts/export_cursor_api_key.ps1`
+- Create: `.claude/skills/nasde-benchmark-runner/scripts/export_cursor_api_key.sh`, `.ps1` (byte-identical copies)
+- Modify: `tests/test_skills_installer.py` (`BUNDLED_AUTH_SCRIPTS`)
 
-- [ ] **Step 1: Create `scripts/export_cursor_api_key.sh`**
+Every other export script ships in both places, and `test_skills_installer.py` enforces byte equality for each name in `BUNDLED_AUTH_SCRIPTS`; the installed runner skill sources its own copy via `$SKILL_SCRIPTS`.
+
+- [ ] **Step 1: Write the failing test** — add both names to `BUNDLED_AUTH_SCRIPTS` in `tests/test_skills_installer.py`:
+
+```python
+    "export_cursor_api_key.sh",
+    "export_cursor_api_key.ps1",
+```
+
+Run: `uv run pytest tests/test_skills_installer.py -q`
+Expected: FAIL — the Cursor scripts are missing.
+
+- [ ] **Step 2: Create `scripts/export_cursor_api_key.sh`**
 
 ```bash
 #!/bin/bash
@@ -1283,7 +1475,7 @@ echo "✓ CURSOR_API_KEY exported (${CURSOR_API_KEY:0:8}...)"
 
 Run: `chmod +x scripts/export_cursor_api_key.sh`
 
-- [ ] **Step 2: Create `scripts/export_cursor_api_key.ps1`**
+- [ ] **Step 3: Create `scripts/export_cursor_api_key.ps1`**
 
 ```powershell
 # Check that $env:CURSOR_API_KEY is set for nasde's Cursor agent.
@@ -1305,16 +1497,27 @@ if (-not [string]::IsNullOrEmpty($env:CURSOR_API_KEY)) {
 Write-Error "CURSOR_API_KEY is not set. Create a key in the Cursor dashboard (Integrations -> API keys), then run: `$env:CURSOR_API_KEY = '<your-key>' -- or add CURSOR_API_KEY=<your-key> to .env in the benchmark project dir (or its parent); nasde run reads it itself."
 ```
 
-- [ ] **Step 3: Verify (requires user approval — reads keychain)**
+- [ ] **Step 4: Bundle into the runner skill and run the test**
+
+```bash
+cp scripts/export_cursor_api_key.sh scripts/export_cursor_api_key.ps1 .claude/skills/nasde-benchmark-runner/scripts/
+uv run pytest tests/test_skills_installer.py -q
+```
+
+Expected: PASS. Any later edit to one copy goes to both.
+
+- [ ] **Step 5: Verify (requires user approval — reads keychain)**
 
 Ask the user first. Then run in a subshell, printing only success/failure (never the key):
 `bash -c 'unset CURSOR_API_KEY; source scripts/export_cursor_api_key.sh >/dev/null && cursor-agent status --api-key "$CURSOR_API_KEY" 2>&1 | head -1'`
 Expected: `✓ Logged in as ...`. If it fails, report to the user and adjust the script (the keychain entry may not hold a usable API key).
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 6: Commit**
 
 ```bash
-git add scripts/export_cursor_api_key.sh scripts/export_cursor_api_key.ps1
+git add scripts/export_cursor_api_key.sh scripts/export_cursor_api_key.ps1 \
+  .claude/skills/nasde-benchmark-runner/scripts/export_cursor_api_key.sh \
+  .claude/skills/nasde-benchmark-runner/scripts/export_cursor_api_key.ps1 tests/test_skills_installer.py
 git commit -m "feat(scripts): export_cursor_api_key helper"
 ```
 
@@ -1421,6 +1624,14 @@ At every location that enumerates agent families (agent types, variant files, sk
 | Judge | `backend = "cursor"`: read-only `--mode ask`; `allowed_tools` warned + ignored; `max_turns` ignored; `skills_dir`/`mcp_config`/`append_system_prompt` via temp cwd `.cursor/` |
 | Pricing | 3 bundled `cursor/*` entries; Teams surcharge via override; fallback `cost_source = "harbor:..."` |
 
+Skill docs under `.claude/skills/` source the bundled copy: `source $SKILL_SCRIPTS/export_cursor_api_key.sh`, as they do for the other export scripts; repo docs (README, CLAUDE.md) use `scripts/export_cursor_api_key.sh`.
+
+`.claude/skills/nasde-benchmark-runner/SKILL.md` must gain Cursor in each of these sections, even where the `gemini` grep misses them:
+- the per-OS auth table: a Cursor row (`.sh` on macOS/Linux, `.ps1` on Windows);
+- effort guidance: Cursor levels and the `model[effort=X]` rendering;
+- troubleshooting for model and effort: a rejected `cursor/<model>` slug or `[effort=X]` suffix comes from `cursor-agent`, not nasde (no preflight, as for Gemini);
+- cost guidance: `cost_source`, the Harbor fallback and the `*` marker (Task 9).
+
 - [ ] **Step 3: CLAUDE.md specifics**
 
 - Package structure: add `configurable_cursor.py # Harbor-compatible Cursor CLI agent with sandbox file injection + per-step metrics` and `cursor_subprocess.py # \`cursor-agent -p\` subprocess backend`.
@@ -1461,7 +1672,87 @@ git commit -m "docs: Cursor agent + judge support"
 
 ---
 
-### Task 9: Verification
+### Task 9: Run summary marks Harbor-estimated costs
+
+ADR-015 §7: a job total that mixes catalog-priced and Harbor-estimated trials must say so.
+
+**Files:**
+- Modify: `src/nasde_toolkit/runner.py` — `_accumulate_economics`, `_finalize_economics_row`, `_print_economics_table`; new `_print_harbor_estimate_note`
+- Test: `tests/test_runner_economics.py`
+
+**Interfaces:**
+- Consumes: per-trial economics dict key `cost_source` (Task 1).
+- Produces: finalized economics row key `harbor_estimated: bool`; `runner._print_harbor_estimate_note(rows: list[dict[str, Any]]) -> None`.
+
+- [ ] **Step 1: Write the failing tests** — append to `tests/test_runner_economics.py`. Build accumulator inputs and rows exactly as the existing tests in that file do (same helpers, same call shapes); the cases and assertions are:
+
+```python
+@pytest.mark.parametrize(
+    ("sources", "expected"),
+    [
+        (["pricing.toml", "pricing.toml"], False),
+        (["pricing.toml", "harbor:litellm"], True),
+        (["harbor:cursor_table"], True),
+        ([None], False),
+    ],
+)
+def test_finalize_economics_row_flags_harbor_estimated(sources: list[str | None], expected: bool) -> None:
+    row = _row_from_trial_sources(sources)
+    assert row["harbor_estimated"] is expected
+
+
+def test_economics_table_marks_harbor_estimated_cost(capsys: pytest.CaptureFixture[str]) -> None:
+    _print_economics_table([_row_from_trial_sources(["harbor:litellm"])])
+    out = capsys.readouterr().out
+    assert "*" in out
+
+
+def test_economics_table_has_no_marker_for_catalog_cost(capsys: pytest.CaptureFixture[str]) -> None:
+    _print_economics_table([_row_from_trial_sources(["pricing.toml"])])
+    assert "*" not in capsys.readouterr().out
+
+
+def test_harbor_estimate_note_printed_only_when_flagged(capsys: pytest.CaptureFixture[str]) -> None:
+    _print_harbor_estimate_note([_row_from_trial_sources(["pricing.toml"])])
+    assert capsys.readouterr().out == ""
+    _print_harbor_estimate_note([_row_from_trial_sources(["harbor:litellm"])])
+    out = capsys.readouterr().out
+    assert "*" in out
+    assert "Harbor" in out
+    assert "pricing.toml" in out
+```
+
+`_row_from_trial_sources(sources)` is a small test helper: one trial per source, each with a non-null `cost_usd` (null when the source is `None`), run through `_accumulate_economics` then `_finalize_economics_row`.
+
+- [ ] **Step 2: Run to verify they fail**
+
+Run: `uv run pytest tests/test_runner_economics.py -q`
+Expected: FAIL — `KeyError: 'harbor_estimated'` and `ImportError: cannot import name '_print_harbor_estimate_note'`.
+
+- [ ] **Step 3: Implement**
+
+- `_accumulate_economics`: set the accumulator's `harbor_estimated` to true when a trial's `cost_source` starts with `"harbor:"`; never reset it within a row.
+- `_finalize_economics_row`: copy it to the row as `harbor_estimated` (default `False`).
+- `_print_economics_table`: append `*` to the formatted cost cell when `row["harbor_estimated"]`.
+- `_print_harbor_estimate_note`: when any row is flagged, print one dim line: `* includes Harbor-estimated cost for models missing from pricing.toml — add them there for catalog-priced cost`. Call it right after `_print_economics_table`.
+
+- [ ] **Step 4: Run tests**
+
+Run: `uv run pytest tests/test_runner_economics.py tests/test_runner.py -q`
+Expected: PASS
+
+- [ ] **Step 5: CHANGELOG** — append to the Task 8 entry, before `See ADR-015`: `The run summary marks Harbor-estimated costs with *.`
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add src/nasde_toolkit/runner.py tests/test_runner_economics.py CHANGELOG.md
+git commit -m "feat(runner): mark Harbor-estimated costs in the run summary"
+```
+
+---
+
+### Task 10: Verification
 
 - [ ] **Step 1: Quality gates**
 
@@ -1527,12 +1818,47 @@ Needs `CURSOR_API_KEY` only (`--without-eval` skips the Claude judge): `source s
 Create a throwaway, uncommitted variant `examples/refactoring-skill/variants/cursor-refactoring-skill/`: `variant.toml` (`agent = "cursor"`, `model = "cursor/composer-2.5"`), `AGENTS.md` and `agents_skills/` copied from `codex-refactoring-skill/`, with `agents_skills/` renamed to `cursor_skills/`. Run it on one task with `--without-eval`.
 Check: `agent/trajectory.json` shows the agent reading `~/.cursor/skills/refactor/SKILL.md` (`rg -n '\.cursor/skills/refactor' <trial>/agent/trajectory.json`). No hit → stop and report to the user; do not switch to a cwd route without a decision (ADR-015 §3). Delete the throwaway variant afterwards.
 
+- [ ] **Step 8: Judge hooks check — ASK USER FIRST (spends tokens)**
+
+Measures the accepted risk in ADR-015 §6 (Review Focus item 5): does `cursor-agent -p --mode ask --trust` run project hooks from the cwd, and from an `--add-dir` root? Use a hook that only writes a file in a temp dir:
+
+```bash
+uv run python - <<'EOF'
+import asyncio, json, tempfile
+from pathlib import Path
+from nasde_toolkit.config import EvaluationConfig
+from nasde_toolkit.evaluator_backends.cursor_subprocess import CursorSubprocessBackend
+
+sentinel_dir = Path(tempfile.mkdtemp())
+workspace = Path(tempfile.mkdtemp())
+(workspace / ".cursor").mkdir()
+(workspace / ".cursor" / "hooks.json").write_text(json.dumps({
+    "version": 1,
+    "hooks": {"beforeSubmitPrompt": [{"command": f"touch {sentinel_dir}/fired"}]},
+}))
+for label, config in [
+    ("cwd = workspace", EvaluationConfig(backend="cursor", model="cursor/composer-2.5")),
+    ("--add-dir workspace", EvaluationConfig(backend="cursor", model="cursor/composer-2.5", append_system_prompt="Be brief.")),
+]:
+    (sentinel_dir / "fired").unlink(missing_ok=True)
+    asyncio.run(CursorSubprocessBackend().run_evaluation("Say hello.", workspace, config, workspace))
+    print(f"{label}: HOOK {'FIRED' if (sentinel_dir / 'fired').exists() else 'DID NOT FIRE'}")
+EOF
+```
+
+Check the hook schema against Cursor's hooks docs before running. Report both lines to the user. Either result ships (decision recorded in ADR-015 §6); if a line says `FIRED`, state in ADR-015 §6 and the runner skill's judge notes that agent-written hooks run on the host for that mode.
+
+- [ ] **Step 9: Placeholder check**
+
+Run: `rg -n '#NN|pull/NN' CHANGELOG.md docs/ README.md CLAUDE.md`
+Expected: no hits. Replace any with the real PR number and amend the Task 8 commit.
+
 ---
 
-### Task 10: Post-review follow-ups (as built)
+## Self-Review
 
-Raised by the final whole-branch review; decisions recorded in ADR-015 §9 and the design's "Deliberately not done".
-
-- [x] **Run summary marks Harbor-estimated costs.** `runner._accumulate_economics` records whether any trial's `cost_source` starts with `harbor:`; `_finalize_economics_row` exposes `harbor_estimated`; `_print_economics_table` appends `*` to the cost; `_print_harbor_estimate_note` prints the footnote. Tests in `tests/test_runner_economics.py`. CHANGELOG entry updated.
-- [x] **Not done — model-name preflight/normalization.** Kept consistent with Gemini (Harbor's `provider/model` rule, no nasde check). Documented as a known limitation.
-- [x] **Not done — judge-model stamp.** Judge execution is moving to Harbor, which will own judge identity; documented as a known limitation (do not mix judge backends in one job).
+- **Spec coverage:** spec §1 economics → Task 1; §2 pricing → Task 2; agent → Task 3; runner/CLI → Task 4; judge, temp-cwd prompt hints, staging cleanup → Task 5; §6 auth scripts in both locations → Task 6; examples → Task 7; docs/skills → Task 8; §4 run-summary marker → Task 9; release gates (rule marker, bare slug, native skills, hooks, placeholders) → Task 10.
+- **Review Focus:** every item maps to a named test or a Task 10 check.
+- **Claude/Codex unchanged:** `uses_context_dir` is false for every non-Cursor backend, and `test_resolve_*_unchanged_for_other_backends` / `_relative_otherwise` pin their prompts.
+- **Type consistency:** `_build_command_with_context(..., context_dir)` returns `list[str]` in both the implementation and the tests; `_resolve_artifacts_dir` / `_resolve_trajectory_path` take `(workspace_path, eval_config)` everywhere.
+- **Known gaps:** Task 9 test inputs follow the existing helpers in `tests/test_runner_economics.py`, which this plan does not restate; Task 10 Step 8's hook schema must be checked against Cursor's docs at run time.

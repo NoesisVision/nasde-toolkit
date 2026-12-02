@@ -2,14 +2,35 @@
 
 **Status:** Accepted
 **Date:** 2026-11-23
+**Revised:** 2026-12-02 (Cursor rebranded as Grok Build; see Decision 10)
 
 ## Context
 
 nasde supports Claude Code, Codex and Gemini CLI as agents, and Claude/Codex
 as judges. Cursor's `cursor-agent` CLI is the fourth family users want to
-benchmark. Harbor 0.24 already ships a `CursorCli` installed agent (install,
+benchmark. Harbor 0.27 ships a `CursorCli` installed agent (install,
 stream-json → ATIF trajectory, MCP via `~/.cursor/mcp.json`, native skills via
-`~/.cursor/skills`, `reasoning_effort` folded into `model[effort=X]`).
+`~/.cursor/skills`, `reasoning_effort` folded into `model[effort=X]`). It was
+first checked against Harbor 0.24 and re-checked against 0.27 on 2026-12-02;
+the parts this ADR relies on are unchanged.
+
+On 2026-11-30 Cursor was rebranded as Grok Build
+(grok.com/news/cursor-is-now-grok-build). Cursor the desktop app became the
+Grok Build desktop app, and the Cursor CLI's successor is the Grok Build TUI
+(xAI's `grok` CLI). Checked on 2026-12-02:
+
+- `curl https://cursor.com/install | bash` still installs the "Cursor Agent"
+  CLI (2026.12.02), as `agent` (primary) plus a `cursor-agent` symlink
+  (labelled legacy). It still talks to `api2.cursor.sh` and authenticates with
+  `CURSOR_API_KEY` or the new `GROK_BUILD_API_KEY`. The announcement says
+  automations calling `agent` keep working.
+- Harbor 0.27 has a separate `GrokBuild` agent for the `grok` CLI. It
+  authenticates with `XAI_API_KEY` (the Grok API, billed separately from Grok
+  Build plans) and keeps its state in `~/.grok`.
+- `cursor.com/docs/...` now redirects to `docs.grok.com/build`, which documents
+  the `grok` CLI rather than `cursor-agent`.
+- The `grok` CLI does not work with a Cursor enterprise account (reported by
+  the nasde owner), while `cursor-agent` does.
 
 The guiding requirement: Cursor behavior and decisions stay as close as
 possible to Claude support. Where the Cursor CLI has no public equivalent of a
@@ -46,14 +67,20 @@ flags.
    documented convention: they would hide effort inside the model name and
    break per-`(agent, model, effort)` grouping and exact-match pricing.
 5. **Auth.** `CURSOR_API_KEY` (Harbor's only mechanism), required by
-   `_ensure_auth`. Before that check nasde reads one `.env`: the project dir's
+   `_ensure_auth`. `cursor-agent` also accepts `GROK_BUILD_API_KEY` since the
+   rebrand, but Harbor's `CursorCli` checks only `CURSOR_API_KEY`. So, as it
+   does with `CODEX_API_KEY` → `OPENAI_API_KEY`, `_ensure_auth` copies
+   `GROK_BUILD_API_KEY` into `CURSOR_API_KEY` when only the former is set; a
+   set `CURSOR_API_KEY` always wins. Before that check nasde reads one `.env`: the project dir's
    if it exists, else its parent's (never both; shell values win). A key in
    the parent `.env` is therefore ignored when the project dir has its own
    `.env`. The key can come from the shell, from that `.env`, or from
    `scripts/export_cursor_api_key.sh`, which mirrors the Claude token
    export script. The `_ensure_auth` error and the script's error name both
-   routes. A Cursor agent run with the default Claude judge needs the Cursor
-   key as well as Claude auth: `_ensure_auth` checks only the agent's family.
+   routes and both variable names. A Cursor agent run with the default Claude
+   judge needs the Cursor key as well as Claude auth: `_ensure_auth` checks
+   only the agent's family. The judge needs no copy: `cursor-agent` on the
+   host reads either variable itself.
 6. **Judge.** `backend = "cursor"` runs `cursor-agent -p --output-format json
    --trust --mode ask`. `--mode ask` is the public read-only mode and stands in
    for Claude's `--allowedTools Read,Glob,Grep`; a custom `allowed_tools` is
@@ -74,16 +101,29 @@ flags.
    (`uses_context_dir`); it is false for every other backend, so the Claude
    and Codex prompts stay byte-identical in every configuration.
 
-   `append_system_prompt` uses a rule because rules are the documented CLI
-   mechanism ("The CLI agent supports the same rules system as the editor",
-   cursor.com/docs/cli/using). Release gates, run against a real
-   `cursor-agent` before release (not before merge):
+   The judge invokes `cursor-agent`, the same binary Harbor runs in the
+   sandbox, so agent and judge stay on one CLI. Since the rebrand the
+   installer names `agent` as the primary binary and `cursor-agent` as a
+   legacy symlink; a release gate checks the symlink still exists.
+
+   `append_system_prompt` uses a rule because `cursor-agent` loads
+   `.cursor/rules` from its cwd (observed on 2026.11.22; see the first known
+   limitation below). The Cursor docs page that described this ("The CLI agent
+   supports the same rules system as the editor", cursor.com/docs/cli/using)
+   now redirects to the Grok Build TUI docs, which describe the `grok` CLI. The
+   route therefore rests on that observation and the marker check below, not
+   on documentation. Release gates, run against a real `cursor-agent` before
+   release (not before merge):
    - an e2e marker check that headless `-p --mode ask` loads an always-apply
      rule from the temp cwd. If it fails, switch to a prompt prefix (a
      user-turn instruction rather than a system-level one) and update this
      section;
    - the real-CLI flags (`--trust`, `--mode ask`, `--add-dir`,
-     `--approve-mcps`) are accepted;
+     `--approve-mcps`) are accepted (all four are listed in `--help` of
+     2026.12.02; a real run confirms them);
+   - `cursor.com/install` still creates `cursor-agent`. If it does not, both
+     Harbor's `CursorCli` and the judge break; switch the judge to `agent` and
+     check whether Harbor has followed;
    - native `~/.cursor/skills` discovery works (Decision 3). If it fails,
      stop and decide; do not switch to a cwd route silently;
    - the hooks check below.
@@ -129,12 +169,17 @@ flags.
    check plants a `hooks.json` in a workspace and records whether it fires
    from cwd and from an `--add-dir` root; either outcome ships, and this
    section and the runner skill state the result.
-7. **Pricing.** Bundled `cursor/*` entries at Cursor's published list rates
-   (no Teams/Enterprise Cursor Token Rate — a plan property, documented as an
-   ADR-013 override). As for Claude, nasde computes `cost_usd` from the catalog
-   and passes no rates into Harbor. Harbor's trajectory cost and the Opik
-   per-step costs come from Harbor's own resolution (its built-in Cursor
-   table, then LiteLLM). With the bundled entries both sides use the same
+7. **Pricing.** Bundled `cursor/*` entries at the published list rates
+   (docs.grok.com/build/agents-window/models-and-pricing, formerly
+   cursor.com/docs/models-and-pricing; re-checked 2026-12-02, unchanged). No
+   Teams/Enterprise Grok Build Token Rate (formerly the Cursor Token Rate) — a
+   plan property, documented as an ADR-013 override. As for Claude, nasde
+   computes `cost_usd` from the catalog and passes no rates into Harbor.
+   Harbor's trajectory cost comes from a dollar cost the CLI reports, if any
+   (`cost_source = "cursor_cli"`, new in Harbor 0.27's parser; not seen in
+   `cursor-agent` 2026.11.22 output), else from Harbor's own resolution (its
+   built-in Cursor table, then LiteLLM). The Opik per-step costs always come
+   from that resolution. With the bundled entries both sides use the same
    rates today. They differ only when a project or `~/.nasde` override changes
    a rate, or when one table drifts — the same as for Claude, Codex and
    Gemini. When a `cursor/*` model is not in the catalog, nasde falls back to
@@ -182,6 +227,29 @@ flags.
      Harbor, which will own judge identity and model naming, so a nasde-side
      fix would be thrown away. Until then, do not mix judge backends within one
      job when comparing scores.
+10. **Cursor Agent CLI, not the Grok Build TUI (2026-12-02).** After the
+    rebrand nasde keeps targeting Harbor's `CursorCli` and `cursor-agent`, and
+    keeps the `cursor` name everywhere: `agent = "cursor"`, the `cursor/`
+    model prefix, `cursor_skills/`, `backend = "cursor"`,
+    `ConfigurableCursor`, `CURSOR_API_KEY`. User-facing prose calls it "the
+    Cursor Agent CLI (part of Grok Build)". The identifiers match what the
+    binary, the API key and Harbor still use. A `grok` name would also be
+    confused with Harbor's `GrokBuild` agent, which is a different CLI.
+
+    Alternatives considered:
+    - *Rename nasde's identifiers to `grok-build`.* The `cursor/` model
+      prefix, the `cursor-agent` binary and `CURSOR_API_KEY` would have to stay
+      (Harbor requires them), giving mixed naming and a likely mix-up with
+      Harbor's `GrokBuild`. Rejected.
+    - *Build on Harbor's `GrokBuild` (`grok` CLI) instead, or add it as a
+      second family now.* It authenticates with `XAI_API_KEY` against the
+      Grok API, which does not accept a Cursor enterprise account. It is also
+      a different harness with its own session store and trajectory format,
+      so nothing in this ADR carries over. Rejected for now. A `grok` agent
+      family would get its own ADR, with an account that can run it.
+
+    Revisit if `cursor.com/install` stops shipping `cursor-agent`, or if
+    Harbor folds `CursorCli` into `GrokBuild`.
 
 ## Consequences
 
@@ -196,8 +264,12 @@ flags.
   host when the Cursor judge loads that workspace, as with the Claude judge.
   Measured by a release-gate check; see Decision 6.
 - Opik and the trajectory show Harbor's cost; nasde's summaries show the
-  catalog cost. A `pricing.toml` override (e.g. the Teams Cursor Token Rate)
-  changes only nasde's figure — the same as for every other agent.
+  catalog cost. A `pricing.toml` override (e.g. the Teams Grok Build Token
+  Rate) changes only nasde's figure — the same as for every other agent.
+- The family stays named `cursor` after the Grok Build rebrand, and targets
+  `cursor-agent` rather than the `grok` CLI (Decision 10). A Grok API key
+  (`XAI_API_KEY`) does not run Cursor variants; they need `CURSOR_API_KEY` or
+  `GROK_BUILD_API_KEY`.
 - A Cursor model without the `cursor/` prefix fails per trial (as for Gemini);
   a wrong provider silently loses the catalog price. See Decision 9.
 - Mixing judge backends that serve the same model name in one job averages

@@ -2,22 +2,25 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add Cursor (`cursor-agent`) as a fourth agent family and a third judge backend, as close as possible to Claude support.
+**Goal:** Add Cursor (the Cursor Agent CLI, `cursor-agent`, now part of Grok Build) as a fourth agent family and a third judge backend, as close as possible to Claude support.
 
 **Architecture:** A thin `ConfigurableCursor` subclass of Harbor's `CursorCli` (sandbox files, DNS fix, per-step metrics for Opik), runner wiring that mirrors the Gemini/Codex families, a `cursor` judge backend mirroring `claude_subprocess.py`, and Cursor-aware pricing (bundled list prices, no rates passed into Harbor — same as Claude, Harbor-cost fallback for unpriced `cursor/*` models with `cost_source` provenance).
 
-**Tech Stack:** Python 3.12+, Harbor 0.24 (`harbor.agents.installed.cursor_cli`), Typer/Rich, pytest, ruff, mypy.
+**Tech Stack:** Python 3.12+, Harbor 0.27 (`harbor.agents.installed.cursor_cli`), Typer/Rich, pytest, ruff, mypy.
 
 **Spec:** `docs/superpowers/specs/2026-11-23-cursor-support-design.md` · **ADR:** `docs/adr/015-cursor-agent-and-judge.md`
+
+**Revised 2026-12-02:** Cursor was rebranded as Grok Build. The target stays Harbor's `CursorCli` and `cursor-agent`; the `grok` CLI and Harbor's `GrokBuild` agent are not used (ADR-015 §10, spec §8). Changes: `GROK_BUILD_API_KEY` alias (Tasks 4–6), pricing source and Grok Build Token Rate (Tasks 2, 8), CLI-name release gate (Task 10 Step 9).
 
 ## Global Constraints
 
 - Code style (CLAUDE.md): type hints on public functions; **no comments in method bodies**; public functions first (alphabetical), then private helpers caller-before-callee; Rich console output only, no `print()`.
 - Agent type string: `"cursor"`. Variant model format: `cursor/<base-slug>` (e.g. `cursor/composer-2.5`). Effort via `reasoning_effort`, never via effort-suffixed slugs.
 - Skills subdir: `cursor_skills/`. Instructions file: `AGENTS.md` → `/app/AGENTS.md`.
-- Auth env var: `CURSOR_API_KEY`.
-- Judge base command: `cursor-agent -p --output-format json --trust --mode ask --model <model-without-cursor/-prefix>`.
-- Bundled prices: `as_of = "2026-11-23"`, `source = "https://cursor.com/docs/models-and-pricing"`, no Teams surcharge.
+- Naming: keep `cursor` in every identifier after the Grok Build rebrand. Prose: "the Cursor Agent CLI (part of Grok Build)". Never target the `grok` CLI or Harbor's `GrokBuild` (ADR-015 §10).
+- Auth env var: `CURSOR_API_KEY`. `GROK_BUILD_API_KEY` is an alias: copied into `CURSOR_API_KEY` only when `CURSOR_API_KEY` is unset.
+- Judge base command: `cursor-agent -p --output-format json --trust --mode ask --model <model-without-cursor/-prefix>` (binary `cursor-agent`, not `agent`).
+- Bundled prices: `as_of = "2026-12-02"`, `source = "https://docs.grok.com/build/agents-window/models-and-pricing"`, no Teams/Enterprise Grok Build Token Rate.
 - `cost_source` values: `"pricing.toml"`, `"harbor:<extra.cost_source>"`, or `null`.
 - Harbor-cost fallback applies only to models starting with `cursor/`.
 - nasde never sets Harbor's `CursorCli` `pricing` kwarg — same as Claude (ADR-015 §7).
@@ -325,7 +328,7 @@ def test_bundled_cursor_entries_use_cursor_list_rates() -> None:
         0.10,
         10.0,
     )
-    assert {p.as_of for p in (composer, opus, sonnet)} == {"2026-11-23"}
+    assert {p.as_of for p in (composer, opus, sonnet)} == {"2026-12-02"}
 ```
 
 - [ ] **Step 2: Run to verify it fails**
@@ -337,13 +340,15 @@ Expected: FAIL with `KeyError: 'cursor/composer-2.5'`
 
 ```toml
 #
-# Cursor (cursor/*) entries are Cursor's published list rates for models run
-# through cursor-agent (ADR-015). Cursor-owned models (Composer) draw from the
-# plan's weekly pool first; these are the rates beyond it. Third-party models
-# via Cursor bill at Cursor's listed API rates, whose cache write is 1.25x
+# Cursor (cursor/*) entries are the published list rates for models run
+# through the Cursor Agent CLI, cursor-agent (ADR-015). Cursor is now Grok
+# Build; the rates live at docs.grok.com/build. Included models (Composer)
+# draw from the plan's weekly pool first; these are the rates beyond it.
+# Third-party models bill at the listed API rates, whose cache write is 1.25x
 # input — NOT the 2x 1-hour rate of the direct claude-* entries above. Teams /
-# Enterprise plans add a "Cursor Token Rate" of +$0.25/M on input, output and
-# cached tokens for third-party models; it is plan-specific and NOT included —
+# Enterprise plans add a "Grok Build Token Rate" (formerly "Cursor Token
+# Rate") of +$0.25/M on input, output and cached tokens for eligible
+# third-party models; it is plan-specific and NOT included —
 # add it via a project or ~/.nasde pricing.toml override (ADR-013). Keys use the
 # base slug; set effort with reasoning_effort, not Cursor's -low/-high slugs.
 # A cursor/* model missing here falls back to Harbor's own estimate
@@ -358,24 +363,24 @@ Append at the end of the file:
 input_per_1m = 0.5
 output_per_1m = 2.5
 cached_input_per_1m = 0.2
-as_of = "2026-11-23"
-source = "https://cursor.com/docs/models-and-pricing"
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing"
 
 [models."cursor/claude-opus-5-5"]
 input_per_1m = 4.0
 output_per_1m = 20.0
 cached_input_per_1m = 0.20
 cache_write_per_1m = 5.0
-as_of = "2026-11-23"
-source = "https://cursor.com/docs/models-and-pricing"
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing"
 
 [models."cursor/claude-sonnet-5-5"]
 input_per_1m = 2.0
 output_per_1m = 10.0
 cached_input_per_1m = 0.10
 cache_write_per_1m = 2.5
-as_of = "2026-11-23"
-source = "https://cursor.com/docs/models-and-pricing"
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing"
 ```
 
 - [ ] **Step 4: Run tests**
@@ -790,11 +795,24 @@ def test_ensure_auth_cursor_with_api_key() -> None:
         _ensure_auth(CURSOR_PATH)
 
 
+def test_ensure_auth_cursor_bridges_grok_build_api_key() -> None:
+    with patch.dict("os.environ", {"GROK_BUILD_API_KEY": "key_grok"}, clear=True):
+        _ensure_auth(CURSOR_PATH)
+        assert os.environ["CURSOR_API_KEY"] == "key_grok"
+
+
+def test_ensure_auth_cursor_key_wins_over_grok_build_key() -> None:
+    with patch.dict("os.environ", {"CURSOR_API_KEY": "key_cursor", "GROK_BUILD_API_KEY": "key_grok"}, clear=True):
+        _ensure_auth(CURSOR_PATH)
+        assert os.environ["CURSOR_API_KEY"] == "key_cursor"
+
+
 def test_ensure_auth_cursor_missing_raises(capsys: pytest.CaptureFixture[str]) -> None:
     with patch.dict("os.environ", {}, clear=True), pytest.raises(SystemExit):
         _ensure_auth(CURSOR_PATH)
     out = capsys.readouterr().out
     assert "CURSOR_API_KEY" in out
+    assert "GROK_BUILD_API_KEY" in out
     assert ".env" in out
     assert "export_cursor_api_key.sh" in out
 
@@ -834,14 +852,18 @@ Expected: FAIL — `ImportError: cannot import name '_is_cursor_agent'`.
 
 ```python
     if _is_cursor_agent(agent_import_path):
+        if not os.environ.get("CURSOR_API_KEY") and os.environ.get("GROK_BUILD_API_KEY"):
+            os.environ["CURSOR_API_KEY"] = os.environ["GROK_BUILD_API_KEY"]
         if os.environ.get("CURSOR_API_KEY"):
             return
         console.print(
-            "[red]ERROR: CURSOR_API_KEY is not set. Export it, add it to .env in the benchmark "
-            "project dir (or its parent), or run 'source scripts/export_cursor_api_key.sh'[/red]"
+            "[red]ERROR: Set CURSOR_API_KEY or GROK_BUILD_API_KEY (export it or add it to .env in the "
+            "benchmark project dir or its parent), or run 'source scripts/export_cursor_api_key.sh'[/red]"
         )
         raise SystemExit(1)
 ```
+
+The `GROK_BUILD_API_KEY` copy mirrors the Codex block's `CODEX_API_KEY` → `OPENAI_API_KEY`: `cursor-agent` accepts either name since the Grok Build rebrand, but Harbor's `CursorCli` checks only `CURSOR_API_KEY` (ADR-015 §5). Harbor forwards `CURSOR_API_KEY` from the host environment into the sandbox, so setting it in `os.environ` here is enough. If `tests/test_runner.py` does not import `os` yet, add it.
 
 `_load_env_file` runs before `_ensure_auth` (`runner.py:75`, `:83`), so a key kept in `.env` passes this check without the script. It reads only the first `.env` found (project dir, else parent), so a parent key is ignored when the project dir has its own `.env`.
 
@@ -913,7 +935,7 @@ Add Cursor wherever a hit lists the families (known: `plugin_registration.py` do
 Agent labels:
 
 ```python
-    agent_labels = {"codex": "Codex (OpenAI)", "gemini": "Gemini CLI (Google)", "cursor": "Cursor CLI"}
+    agent_labels = {"codex": "Codex (OpenAI)", "gemini": "Gemini CLI (Google)", "cursor": "Cursor Agent CLI"}
 ```
 
 - [ ] **Step 5: Run tests**
@@ -972,7 +994,17 @@ def test_cursor_backend_validate_cli_installed_fails_with_install_hint(
 
 def test_cursor_backend_validate_auth_tolerates_missing_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+    monkeypatch.delenv("GROK_BUILD_API_KEY", raising=False)
     CursorSubprocessBackend().validate_auth()
+
+
+def test_cursor_backend_validate_auth_accepts_grok_build_key(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("CURSOR_API_KEY", raising=False)
+    monkeypatch.setenv("GROK_BUILD_API_KEY", "key_grok")
+    CursorSubprocessBackend().validate_auth()
+    assert capsys.readouterr().out == ""
 
 
 def test_cursor_backend_builds_read_only_command(tmp_path: Path) -> None:
@@ -1196,8 +1228,9 @@ class CursorSubprocessBackend:
     `.cursor/rules/nasde-judge.mdc`) with the trial workspace added via
     `--add-dir`, so the workspace is never written to. `max_turns` has no
     equivalent and is ignored; a custom `allowed_tools` is warned about and
-    ignored. Authenticates via CURSOR_API_KEY or the `cursor-agent login`
-    session.
+    ignored. Authenticates via CURSOR_API_KEY, GROK_BUILD_API_KEY (both read
+    by `cursor-agent` itself) or the `cursor-agent login` session. Uses the
+    `cursor-agent` binary, as Harbor does, not the `grok` CLI (ADR-015 §10).
     """
 
     async def run_evaluation(
@@ -1220,16 +1253,20 @@ class CursorSubprocessBackend:
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
     def validate_auth(self) -> None:
-        if os.environ.get("CURSOR_API_KEY"):
+        if os.environ.get("CURSOR_API_KEY") or os.environ.get("GROK_BUILD_API_KEY"):
             return
-        console.print("[dim]No CURSOR_API_KEY in the environment — relying on the cursor-agent login session.[/dim]")
+        console.print(
+            "[dim]No CURSOR_API_KEY or GROK_BUILD_API_KEY in the environment — "
+            "relying on the cursor-agent login session.[/dim]"
+        )
 
     def validate_cli_installed(self) -> None:
         if shutil.which("cursor-agent") is not None:
             return
         console.print(
             "[red]ERROR: `cursor-agent` CLI not found on PATH.[/red]\n"
-            "[yellow]Assessment evaluation with the Cursor backend requires the Cursor CLI.[/yellow]\n"
+            "[yellow]Assessment evaluation with the Cursor backend requires the Cursor Agent CLI "
+            "(not the Grok Build `grok` CLI).[/yellow]\n"
             "Install it with `curl https://cursor.com/install -fsS | bash`, then re-run. "
             'To use a different backend, set \\[evaluation] backend = "claude" in nasde.toml, '
             "or pass --without-eval to skip assessment evaluation."
@@ -1429,19 +1466,22 @@ Expected: FAIL — the Cursor scripts are missing.
 
 # Export a Cursor API key as CURSOR_API_KEY for nasde's Cursor agent.
 #
-# Harbor's Cursor agent authenticates only via CURSOR_API_KEY. Source this
-# script before running nasde:
+# Harbor's Cursor agent (the Cursor Agent CLI, cursor-agent, now part of Grok
+# Build) authenticates only via CURSOR_API_KEY. Source this script before
+# running nasde:
 #
 #   source scripts/export_cursor_api_key.sh
 #   nasde run --variant cursor-vanilla -C my-benchmark
 #
 # Resolution order:
 #   1. An already-exported CURSOR_API_KEY is kept.
-#   2. macOS: Keychain entry "cursor-api-key" (stored by the cursor-agent CLI).
-# Otherwise create a key in the Cursor dashboard (Integrations → API keys) and
-# export it yourself, or put CURSOR_API_KEY=<key> in .env in the benchmark
-# project dir (or its parent) — `nasde run` reads that file itself, so this
-# script is then not needed. Windows users: see scripts/export_cursor_api_key.ps1.
+#   2. An exported GROK_BUILD_API_KEY (the post-rebrand name) is copied.
+#   3. macOS: Keychain entry "cursor-api-key".
+# Otherwise create a key in the Grok Build dashboard (formerly the Cursor
+# dashboard) and export it yourself, or put CURSOR_API_KEY=<key> in .env in the
+# benchmark project dir (or its parent) — `nasde run` reads that file itself,
+# so this script is then not needed. A Grok API key (XAI_API_KEY) does not
+# work. Windows users: see scripts/export_cursor_api_key.ps1.
 
 # NOTE: Do NOT use `set -e` here -- this script is sourced into the user's
 # shell, so errexit would persist and kill the terminal on any later non-zero
@@ -1452,15 +1492,16 @@ if [ -n "$CURSOR_API_KEY" ]; then
     return 0 2>/dev/null || exit 0
 fi
 
-_cursor_key=""
-if command -v security >/dev/null 2>&1; then
+_cursor_key="$GROK_BUILD_API_KEY"
+if [ -z "$_cursor_key" ] && command -v security >/dev/null 2>&1; then
     _cursor_key="$(security find-generic-password -s "cursor-api-key" -w 2>/dev/null)"
 fi
 
 if [ -z "$_cursor_key" ]; then
     echo "ERROR: Could not find a Cursor API key." >&2
+    echo "  - CURSOR_API_KEY and GROK_BUILD_API_KEY are not set" >&2
     echo "  - macOS: keychain entry 'cursor-api-key' missing" >&2
-    echo "Create one in the Cursor dashboard (Integrations → API keys), then either:" >&2
+    echo "Create one in the Grok Build dashboard (formerly the Cursor dashboard), then either:" >&2
     echo "  export CURSOR_API_KEY=<your-key>" >&2
     echo "  or add CURSOR_API_KEY=<your-key> to .env in the benchmark project dir (or its parent)" >&2
     unset _cursor_key
@@ -1481,20 +1522,25 @@ Run: `chmod +x scripts/export_cursor_api_key.sh`
 # Check that $env:CURSOR_API_KEY is set for nasde's Cursor agent.
 #
 # Windows-equivalent of scripts/export_cursor_api_key.sh. Harbor's Cursor agent
-# authenticates only via CURSOR_API_KEY. There is no known local store to read
-# the key from on Windows, so this script verifies the variable and explains
-# how to set it.
+# (the Cursor Agent CLI, now part of Grok Build) authenticates only via
+# CURSOR_API_KEY. A set GROK_BUILD_API_KEY is copied into it. There is no known
+# local store to read the key from on Windows, so otherwise this script
+# explains how to set it.
 #
 #     . .\scripts\export_cursor_api_key.ps1
 #     nasde run --variant cursor-vanilla -C my-benchmark
 
+if ([string]::IsNullOrEmpty($env:CURSOR_API_KEY) -and -not [string]::IsNullOrEmpty($env:GROK_BUILD_API_KEY)) {
+    $env:CURSOR_API_KEY = $env:GROK_BUILD_API_KEY
+}
+
 if (-not [string]::IsNullOrEmpty($env:CURSOR_API_KEY)) {
     $preview = $env:CURSOR_API_KEY.Substring(0, [Math]::Min(8, $env:CURSOR_API_KEY.Length))
-    Write-Host "OK CURSOR_API_KEY already set ($preview...)" -ForegroundColor Green
+    Write-Host "OK CURSOR_API_KEY set ($preview...)" -ForegroundColor Green
     return
 }
 
-Write-Error "CURSOR_API_KEY is not set. Create a key in the Cursor dashboard (Integrations -> API keys), then run: `$env:CURSOR_API_KEY = '<your-key>' -- or add CURSOR_API_KEY=<your-key> to .env in the benchmark project dir (or its parent); nasde run reads it itself."
+Write-Error "CURSOR_API_KEY and GROK_BUILD_API_KEY are not set. Create a key in the Grok Build dashboard (formerly the Cursor dashboard), then run: `$env:CURSOR_API_KEY = '<your-key>' -- or add CURSOR_API_KEY=<your-key> to .env in the benchmark project dir (or its parent); nasde run reads it itself."
 ```
 
 - [ ] **Step 4: Bundle into the runner skill and run the test**
@@ -1509,8 +1555,8 @@ Expected: PASS. Any later edit to one copy goes to both.
 - [ ] **Step 5: Verify (requires user approval — reads keychain)**
 
 Ask the user first. Then run in a subshell, printing only success/failure (never the key):
-`bash -c 'unset CURSOR_API_KEY; source scripts/export_cursor_api_key.sh >/dev/null && cursor-agent status --api-key "$CURSOR_API_KEY" 2>&1 | head -1'`
-Expected: `✓ Logged in as ...`. If it fails, report to the user and adjust the script (the keychain entry may not hold a usable API key).
+`bash -c 'unset CURSOR_API_KEY GROK_BUILD_API_KEY; source scripts/export_cursor_api_key.sh >/dev/null && cursor-agent status --api-key "$CURSOR_API_KEY" 2>&1 | head -1'`
+Expected: `✓ Logged in as ...`. The `cursor-api-key` entry name was not found in the 2026.12.02 CLI bundle, so this may fail. If it does, report to the user and propose dropping the keychain branch (and its error line) from both copies; the env-var and `.env` routes stay.
 
 - [ ] **Step 6: Commit**
 
@@ -1591,17 +1637,19 @@ git commit -m "feat(examples): cursor-vanilla variants"
 
 ```markdown
 ### Added
-- **Cursor support (agent + judge).** Variants can run Cursor's
-  `cursor-agent` CLI with `agent = "cursor"` and a prefixed model
+- **Cursor support (agent + judge).** Variants can run the Cursor Agent CLI
+  (`cursor-agent`, now part of Grok Build; the `grok` CLI is not used) with
+  `agent = "cursor"` and a prefixed model
   (`model = "cursor/composer-2.5"`); instructions come from `AGENTS.md`,
   skills from `cursor_skills/` (native `~/.cursor/skills`), effort from
-  `reasoning_effort`. Auth is `CURSOR_API_KEY`
+  `reasoning_effort`. Auth is `CURSOR_API_KEY` or `GROK_BUILD_API_KEY`
   (`source scripts/export_cursor_api_key.sh`). `[evaluation] backend =
   "cursor"` (or `--eval-backend cursor`) runs the judge read-only via
   `cursor-agent -p --mode ask`. Cursor agent steps now reach Opik with
   per-step tokens and cost. Bundled prices for `cursor/composer-2.5`,
   `cursor/claude-opus-5-5` and `cursor/claude-sonnet-5-5` (list rates, no
-  Teams surcharge); other `cursor/*` models fall back to Harbor's estimate.
+  Teams/Enterprise Grok Build Token Rate); other `cursor/*` models fall back
+  to Harbor's estimate.
   Every trial's economics gain `cost_source`. See ADR-015. ([#NN])
 ```
 
@@ -1619,10 +1667,11 @@ At every location that enumerates agent families (agent types, variant files, sk
 | Instructions file | `AGENTS.md` → `/app/AGENTS.md` |
 | Skills | `cursor_skills/<name>/SKILL.md` → native `~/.cursor/skills` (needs `---` YAML frontmatter) |
 | Import path | `nasde_toolkit.agents.configurable_cursor:ConfigurableCursor` |
-| Auth | `CURSOR_API_KEY`; `source scripts/export_cursor_api_key.sh` |
+| Auth | `CURSOR_API_KEY` (or `GROK_BUILD_API_KEY`, copied into it); `source scripts/export_cursor_api_key.sh` |
+| Name | "the Cursor Agent CLI (part of Grok Build)" on first mention per doc; say the `grok` CLI / Harbor `GrokBuild` is not used |
 | Effort levels (not enforced) | `low`/`medium`/`high`/`xhigh`/`max`; Harbor renders `model[effort=X]` |
 | Judge | `backend = "cursor"`: read-only `--mode ask`; `allowed_tools` warned + ignored; `max_turns` ignored; `skills_dir`/`mcp_config`/`append_system_prompt` via temp cwd `.cursor/` |
-| Pricing | 3 bundled `cursor/*` entries; Teams surcharge via override; fallback `cost_source = "harbor:..."` |
+| Pricing | 3 bundled `cursor/*` entries; Teams/Enterprise Grok Build Token Rate via override; fallback `cost_source = "harbor:..."` |
 
 Skill docs under `.claude/skills/` source the bundled copy: `source $SKILL_SCRIPTS/export_cursor_api_key.sh`, as they do for the other export scripts; repo docs (README, CLAUDE.md) use `scripts/export_cursor_api_key.sh`.
 
@@ -1644,17 +1693,17 @@ Skill docs under `.claude/skills/` source the bundled copy: `source $SKILL_SCRIP
 - [ ] **Step 4: README pricing note** — in the pricing-override section, add an example override for Teams users:
 
 ```toml
-# ~/.nasde/pricing.toml — Cursor Teams/Enterprise: list + $0.25/M Cursor Token Rate
+# ~/.nasde/pricing.toml — Teams/Enterprise: list + $0.25/M Grok Build Token Rate
 [models."cursor/claude-opus-5-5"]
 input_per_1m = 4.25
 output_per_1m = 20.25
 cached_input_per_1m = 0.45
 cache_write_per_1m = 5.25
-as_of = "2026-11-23"
-source = "https://cursor.com/docs/models-and-pricing (+ Teams Cursor Token Rate)"
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing (+ Grok Build Token Rate)"
 ```
 
-- [ ] **Step 5: nasde-dev skill** — in "3. End-to-end benchmark run" auth list add `cursor → CURSOR_API_KEY (scripts/export_cursor_api_key.sh)`, and add a `cursor` evaluator note (needs `cursor-agent` CLI + login/key).
+- [ ] **Step 5: nasde-dev skill** — in "3. End-to-end benchmark run" auth list add `cursor → CURSOR_API_KEY or GROK_BUILD_API_KEY (scripts/export_cursor_api_key.sh)`, and add a `cursor` evaluator note (needs the `cursor-agent` CLI, not `grok`, + login/key).
 
 - [ ] **Step 6: Scaffold** — in `NASDE_TOML_TEMPLATE` `[evaluation]` comments, change the backend comment to `# "claude" (default) | "codex" | "cursor"` if a backend comment exists; otherwise add `# backend = "claude"  # "claude" (default) | "codex" | "cursor"`.
 
@@ -1846,9 +1895,22 @@ for label, config in [
 EOF
 ```
 
-Check the hook schema against Cursor's hooks docs before running. Report both lines to the user. Either result ships (decision recorded in ADR-015 §6); if a line says `FIRED`, state in ADR-015 §6 and the runner skill's judge notes that agent-written hooks run on the host for that mode.
+Check the hook schema against the `cursor-agent` hooks docs before running. The old cursor.com docs now redirect to `docs.grok.com/build`, which may describe `grok` hooks instead; if no page covers `cursor-agent` hooks, run the schema above as-is and say so in the report. Report both lines to the user. Either result ships (decision recorded in ADR-015 §6); if a line says `FIRED`, state in ADR-015 §6 and the runner skill's judge notes that agent-written hooks run on the host for that mode.
 
-- [ ] **Step 9: Placeholder check**
+- [ ] **Step 9: CLI name check (no tokens, no approval needed)**
+
+ADR-015 §6 release gate after the Grok Build rebrand: the judge and Harbor's `CursorCli` both call `cursor-agent`, which the installer now labels a legacy name next to `agent`.
+
+```bash
+curl https://cursor.com/install -fsS | bash
+export PATH="$HOME/.local/bin:$PATH"
+cursor-agent --version
+cursor-agent --help | rg -e '--trust' -e '--mode' -e '--add-dir' -e '--approve-mcps'
+```
+
+Expected: a version prints and all four flags are listed. If `cursor-agent` is missing, stop and report to the user: the judge would switch to `agent`, and Harbor's `CursorCli` must be checked for the same change (ADR-015 §10 "Revisit").
+
+- [ ] **Step 10: Placeholder check**
 
 Run: `rg -n '#NN|pull/NN' CHANGELOG.md docs/ README.md CLAUDE.md`
 Expected: no hits. Replace any with the real PR number and amend the Task 8 commit.
@@ -1857,7 +1919,7 @@ Expected: no hits. Replace any with the real PR number and amend the Task 8 comm
 
 ## Self-Review
 
-- **Spec coverage:** spec §1 economics → Task 1; §2 pricing → Task 2; agent → Task 3; runner/CLI → Task 4; judge, temp-cwd prompt hints, staging cleanup → Task 5; §6 auth scripts in both locations → Task 6; examples → Task 7; docs/skills → Task 8; §4 run-summary marker → Task 9; release gates (rule marker, bare slug, native skills, hooks, placeholders) → Task 10.
+- **Spec coverage:** spec §1 economics → Task 1; §2 pricing → Task 2; agent → Task 3; runner/CLI → Task 4; judge, temp-cwd prompt hints, staging cleanup → Task 5; §6 auth scripts in both locations → Task 6; examples → Task 7; docs/skills → Task 8; §4 run-summary marker → Task 9; release gates (rule marker, bare slug, native skills, hooks, CLI name, placeholders) → Task 10; §8 Grok Build rebrand → Global Constraints (naming), Task 2 (source, Grok Build Token Rate), Tasks 4–6 (`GROK_BUILD_API_KEY`), Task 8 (prose), Task 10 Step 9 (CLI name).
 - **Review Focus:** every item maps to a named test or a Task 10 check.
 - **Claude/Codex unchanged:** `uses_context_dir` is false for every non-Cursor backend, and `test_resolve_*_unchanged_for_other_backends` / `_relative_otherwise` pin their prompts.
 - **Type consistency:** `_build_command_with_context(..., context_dir)` returns `list[str]` in both the implementation and the tests; `_resolve_artifacts_dir` / `_resolve_trajectory_path` take `(workspace_path, eval_config)` everywhere.

@@ -415,18 +415,113 @@ Two layers are deliberately separated (`git_platform_backends/`):
   dominant `AssessmentSummary` cluster. Idempotency is open-only (a closed round can be re-published).
   Repo creation is out of scope — the sink repo must exist.
 
-## Trial result structure
+## Artifacts, statistics and discriminators
+
+Which file is written at which stage, which statistics it carries, and by which
+**discriminators** (grouping keys) values are aggregated. A discriminator is a field
+stamped on an artifact that decides which values may be averaged together: two values
+with different discriminators are different measurements and are never mixed.
+
+```mermaid
+flowchart TB
+    subgraph S1["1. Harbor trial: one agent run in the sandbox"]
+        direction LR
+        CFG["config.json<br/>agent.name (variant)<br/>agent.model_name<br/>agent.kwargs.reasoning_effort"]
+        RES["result.json<br/>task_name, trial_name<br/>verifier reward, start and finish time"]
+        TRAJ["agent/trajectory.json<br/>final_metrics: prompt, completion,<br/>cached and cache-write tokens"]
+        WS["artifacts/workspace/<br/>final state of /app"]
+        VER["verifier/reward.txt<br/>verifier/test-stdout.txt"]
+    end
+
+    subgraph S2["2. Judge evaluation: eval_repetitions times per trial, append-only"]
+        direction LR
+        DIFF["agent_changes.diff<br/>git diff HEAD + untracked files"]
+        EVAL["assessment_eval_N.json, one per judge call<br/>score per dimension, total_score,<br/>normalized_score, precheck<br/>stamped: evaluator_model,<br/>dimensions_fingerprint, timestamp"]
+    end
+
+    subgraph S3["3. Trial summary: rebuilt from all evaluations after each round"]
+        direction LR
+        CLUSTER["groups, one per cluster<br/>n, dominant<br/>per dimension: mean, std, min, max<br/>normalized_score: mean, std, min, max"]
+        ECON["economics, once per trial<br/>token_usage, cost_usd, pricing_as_of"]
+        SUM["assessment_summary.json<br/>task_name, trial_name, agent_name,<br/>model_name, reasoning_effort,<br/>groups + economics"]
+    end
+
+    subgraph S4["4. Job views: after assessment"]
+        direction LR
+        TABLE["nasde run results table, console only<br/>trials, score mean and std across trials,<br/>tokens mean and std, cost mean and std"]
+        OPIK["Opik trace of the trial, with --with-opik<br/>feedback scores: arch_DIM, arch_DIM_std,<br/>arch_total, arch_total_std, eval_n, reward"]
+    end
+
+    subgraph S5["5. On demand"]
+        direction LR
+        EXPORT["nasde results-export, DIR/JOB__TRIAL/<br/>metrics.json, assessment_eval_N.json,<br/>assessment_summary.json, trajectory.json,<br/>changes.patch, verifier_stdout.txt, reward.txt"]
+        PRICES["DIR/pricing_used.json<br/>rate, as_of and layer per model"]
+        CALIB["nasde calibrate publish<br/>one PR per trial: agent patch +<br/>.calibration/ with rubric and assessments"]
+    end
+
+    PRICING[("pricing.toml<br/>project, user, bundled layers")]
+
+    WS --> DIFF
+    WS --> EVAL
+    DIFF --> EVAL
+    RES -->|"task_name, trial_name, reward"| EVAL
+    CFG -->|"agent_name"| EVAL
+    EVAL ==>|"cluster by<br/>(evaluator_model, dimensions_fingerprint)"| CLUSTER
+    CLUSTER --> SUM
+    TRAJ --> ECON
+    PRICING -->|"rate looked up by model_name"| ECON
+    CFG -->|"model_name, reasoning_effort"| SUM
+    ECON --> SUM
+    SUM ==>|"group by<br/>(agent_name, model_name, reasoning_effort)<br/>score = dominant cluster mean"| TABLE
+    SUM -->|"dominant cluster only"| OPIK
+    SUM -->|"one directory per (job, trial)"| EXPORT
+    PRICING -->|"per model_name used"| PRICES
+    SUM -->|"base branch per (repo, commit)<br/>feature branch per trial"| CALIB
+```
+
+Thick arrows are the two places where values are averaged.
+
+| Level | One unit is | Discriminator | Where it comes from | Statistics at this level |
+|---|---|---|---|---|
+| Evaluation | one judge call | `evaluator_model`, `dimensions_fingerprint`, `timestamp` | `[evaluation] model` as written; first 12 hex chars of the sha256 of the normalized dimensions JSON | raw scores, no aggregation |
+| Cluster | evaluations of one trial that share a judge and a rubric | `(evaluator_model, dimensions_fingerprint)` | the stamps on `assessment_eval_N.json` | `n`, mean, sample std, min, max per dimension and for `normalized_score`; `dominant` = largest cluster, newest on a tie |
+| Trial | one agent run | `task_name`, `trial_name`, `agent_name`, `model_name`, `reasoning_effort` | `result.json` and `config.json`; `reasoning_effort` is `""` when the run set no override | token usage and cost, computed once per trial, not per evaluation |
+| Run summary | all trials of one job with the same configuration | `(agent_name, model_name, reasoning_effort)` | `assessment_summary.json` of every trial in the job | trial count; mean and sample std across trials of score, tokens and cost |
+| Export | one trial | `(job, trial)` directory; `model_name` in `pricing_used.json` | job and trial directory names | `metrics.json`: dominant cluster score, its std and `n`, economics |
+| Calibration | one trial | base branch `(repo, commit)`, feature branch per trial | the trial workspace's git repo | none, the PR body shows the dominant cluster |
+
+What is **not** a discriminator, and so gets pooled:
+
+- `task_name` in the run summary: the table averages a configuration over every task in the job.
+- The judge backend (`[evaluation] backend`): only the judge model name is stamped, so two
+  backends serving the same model name land in one cluster. Do not mix judge backends
+  within one job.
+- The job: clusters are per trial directory, so re-running `nasde eval` on a job adds
+  evaluations to the existing clusters when the judge model and rubric are unchanged.
+
+Quality-versus-cost comparison across configurations (the Pareto front in the
+`nasde-benchmark-runner` skill) uses the same `(agent_name, model_name, reasoning_effort)`
+key as the run summary.
+
+### Trial result structure
 
 ```
-jobs/2026-03-12__14-30-00/
-└── sample-task__vanilla__0/
-    ├── result.json              # reward, duration, task_id, source
-    ├── config.json              # Agent config used for this trial
-    ├── assessment_eval.json     # LLM-as-a-Judge evaluation result
+jobs/<job-name>/
+└── <trial-name>/
+    ├── result.json                  # Harbor: task, reward, timings
+    ├── config.json                  # Harbor: agent config used for this trial
     ├── agent/
-    │   └── trajectory.json      # ATIF: agent steps, tool calls, tokens
-    └── artifacts/
-        └── workspace/           # Modified files from /app/
+    │   └── trajectory.json          # ATIF: agent steps, tool calls, tokens
+    ├── artifacts/
+    │   └── workspace/               # Modified files from /app/
+    ├── verifier/
+    │   ├── reward.txt               # 0 or 1 from tests/test.sh
+    │   └── test-stdout.txt
+    ├── agent_changes.diff           # nasde: agent diff given to the judge
+    ├── assessment_eval_1.json       # nasde: one file per judge call, never overwritten
+    ├── assessment_eval_2.json
+    ├── assessment_eval_3.json
+    └── assessment_summary.json      # nasde: per-cluster aggregates + economics
 ```
 
 ---

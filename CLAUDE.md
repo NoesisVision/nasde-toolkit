@@ -70,6 +70,21 @@ PRs, so release notes ship incomplete. The full post-change checklist
 `nasde-dev` skill; releasing itself is in [docs/RELEASING.md](docs/RELEASING.md)
 (move `[Unreleased]` under the new version, then tag → publish).
 
+## AI-written review comments
+
+When an AI assistant writes a PR/MR comment, review comment or reply on behalf
+of a person, it writes as the assistant, never as that person:
+
+- No first-person statements in the person's name ("I'm fine with this",
+  "I accept"). The person's decisions and opinions are theirs to write.
+- The assistant's text starts with its name and a colon (`Claude: ...`) and
+  then reads as plain prose, the way an assistant would add detail in
+  conversation. The name is enough: no "(assistant)" label, no bold title, no
+  headings, no separate signature line.
+- If the person wants to add their own view, they write it themselves at the
+  top of the comment; the assistant's part follows below it as supporting
+  detail (why, where in the code, what to change).
+
 ## Code style
 
 1. PEP 8 with type hints on all public functions.

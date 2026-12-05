@@ -77,7 +77,10 @@ of a person, it writes as the assistant, never as that person:
 
 - No first-person statements in the person's name ("I'm fine with this",
   "I accept"). The person's decisions and opinions are theirs to write.
-- The assistant's text is marked as such and signed (e.g. `— Claude`).
+- The assistant's text starts with its name and a colon (`Claude: ...`) and
+  then reads as plain prose, the way an assistant would add detail in
+  conversation. The name is enough: no "(assistant)" label, no bold title, no
+  headings, no separate signature line.
 - If the person wants to add their own view, they write it themselves at the
   top of the comment; the assistant's part follows below it as supporting
   detail (why, where in the code, what to change).

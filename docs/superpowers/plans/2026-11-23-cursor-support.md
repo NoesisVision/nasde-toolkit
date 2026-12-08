@@ -958,12 +958,12 @@ git commit -m "feat(runner): cursor agent family — auth, native skills"
 - Create: `src/nasde_toolkit/evaluator_backends/cursor_subprocess.py`
 - Modify: `src/nasde_toolkit/evaluator_backends/__init__.py`
 - Modify: `src/nasde_toolkit/cli.py:85-93` (`_override_eval_judge`) and the `--eval-backend` option help text (search `eval-backend`)
-- Modify: `src/nasde_toolkit/evaluator.py` — the judge prompt's workspace and trajectory hints (`artifacts_dir` near `:309`, the `"../../agent/trajectory.json"` literal)
+- Modify: `src/nasde_toolkit/evaluator.py` — the judge prompt's workspace and trajectory hints (`artifacts_dir` near `:309`, the existing `_resolve_trajectory_path` near `:551`)
 - Test: `tests/test_evaluator_backends.py`, `tests/test_evaluator.py`
 
 **Interfaces:**
 - Consumes: `EvaluationConfig`, `AGENT_DIFF_FILENAME`, `claude_subprocess._extract_result_text`, `claude_subprocess._resolve_path`.
-- Produces: `CursorSubprocessBackend` (satisfies `EvaluatorBackend` protocol), `create_backend(EvaluationConfig(backend="cursor"))`; `cursor_subprocess.uses_context_dir(eval_config: EvaluationConfig) -> bool` (true only for `backend == "cursor"` with `skills_dir`, `mcp_config` or `append_system_prompt` set); `evaluator._resolve_artifacts_dir(workspace_path: Path, eval_config: EvaluationConfig) -> str | None`; `evaluator._resolve_trajectory_path(workspace_path: Path, eval_config: EvaluationConfig) -> str`.
+- Produces: `CursorSubprocessBackend` (satisfies `EvaluatorBackend` protocol), `create_backend(EvaluationConfig(backend="cursor"))`; `cursor_subprocess.uses_context_dir(eval_config: EvaluationConfig) -> bool` (true only for `backend == "cursor"` with `skills_dir`, `mcp_config` or `append_system_prompt` set); `evaluator._resolve_artifacts_dir(workspace_path: Path, eval_config: EvaluationConfig) -> str | None`; the existing `evaluator._resolve_trajectory_path(trial_dir: Path, eval_config: EvaluationConfig) -> str | None` keeps its signature and its two `None` gates.
 
 - [ ] **Step 1: Write the failing tests** — append to `tests/test_evaluator_backends.py` (add `asyncio`, `AsyncMock`, `patch` to its imports if missing):
 
@@ -1165,9 +1165,10 @@ def test_resolve_artifacts_dir_unchanged_for_other_backends(
 
 @pytest.mark.parametrize("options", CONTEXT_OPTIONS)
 def test_resolve_trajectory_path_absolute_for_cursor_context_dir(tmp_path: Path, options: dict[str, str]) -> None:
-    workspace = tmp_path / "artifacts" / "workspace"
-    path = _resolve_trajectory_path(workspace, EvaluationConfig(backend="cursor", **options))
-    assert path == str(tmp_path / "agent" / "trajectory.json")
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_text("{}")
+    eval_config = EvaluationConfig(backend="cursor", include_trajectory=True, **options)
+    assert _resolve_trajectory_path(tmp_path, eval_config) == str((tmp_path / "agent" / "trajectory.json").resolve())
 
 
 @pytest.mark.parametrize("backend", ["claude", "codex", "cursor"])
@@ -1175,10 +1176,21 @@ def test_resolve_trajectory_path_absolute_for_cursor_context_dir(tmp_path: Path,
 def test_resolve_trajectory_path_relative_otherwise(tmp_path: Path, backend: str, options: dict[str, str]) -> None:
     if backend == "cursor" and options:
         pytest.skip("covered by the absolute-path test")
-    assert _resolve_trajectory_path(tmp_path, EvaluationConfig(backend=backend, **options)) == "../../agent/trajectory.json"
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_text("{}")
+    eval_config = EvaluationConfig(backend=backend, include_trajectory=True, **options)
+    assert _resolve_trajectory_path(tmp_path, eval_config) == "../../agent/trajectory.json"
+
+
+@pytest.mark.parametrize("options", CONTEXT_OPTIONS)
+def test_resolve_trajectory_path_gates_hold_for_cursor_context_dir(tmp_path: Path, options: dict[str, str]) -> None:
+    assert _resolve_trajectory_path(tmp_path, EvaluationConfig(backend="cursor", include_trajectory=True, **options)) is None
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_text("{}")
+    assert _resolve_trajectory_path(tmp_path, EvaluationConfig(backend="cursor", **options)) is None
 ```
 
-These pin the Review Focus item 1 and keep the Claude and Codex prompts byte-identical in every configuration.
+These pin the Review Focus item 1 and keep the Claude and Codex prompts byte-identical in every configuration. The existing `test_resolve_trajectory_path_returns_none_when_disabled` / `..._returns_none_when_file_missing` / `..._returns_relative_path_when_file_exists` stay unchanged and must keep passing.
 
 - [ ] **Step 2: Run to verify they fail**
 
@@ -1378,12 +1390,10 @@ def _stage_system_prompt_rule(eval_config: EvaluationConfig, cursor_dir: Path) -
 
 The rule route is confirmed by the marker check in Task 10 Step 5. If that check fails, replace `_stage_system_prompt_rule` with a prompt prefix: `run_evaluation` sends `f"{eval_config.append_system_prompt}\n\n{prompt}"` and no `.cursor/rules/` dir is staged; update the docstring, the `..._carries_skills_mcp_and_rule` test and ADR-015 §6 to match. Hooks are not an option (ADR-015 §6).
 
-`src/nasde_toolkit/evaluator.py` — the judge in a temp cwd cannot reach the workspace or trajectory through the relative hints, so the prompt builder names them by absolute path, only in that case (ADR-015 §6). Add near the prompt builder:
+`src/nasde_toolkit/evaluator.py` — the judge in a temp cwd cannot reach the workspace or trajectory through the relative hints, so the prompt builder names them by absolute path, only in that case (ADR-015 §6). Add `_resolve_artifacts_dir` near the prompt builder, and add one branch to the existing `_resolve_trajectory_path` (near `:551`) after its two `None` gates:
 
 ```python
 from nasde_toolkit.evaluator_backends.cursor_subprocess import uses_context_dir
-
-_RELATIVE_TRAJECTORY_PATH = "../../agent/trajectory.json"
 
 
 def _resolve_artifacts_dir(workspace_path: Path, eval_config: EvaluationConfig) -> str | None:
@@ -1392,13 +1402,18 @@ def _resolve_artifacts_dir(workspace_path: Path, eval_config: EvaluationConfig) 
     return None
 
 
-def _resolve_trajectory_path(workspace_path: Path, eval_config: EvaluationConfig) -> str:
+def _resolve_trajectory_path(trial_dir: Path, eval_config: EvaluationConfig) -> str | None:
+    if not eval_config.include_trajectory:
+        return None
+    trajectory_file = trial_dir / "agent" / "trajectory.json"
+    if not trajectory_file.exists():
+        return None
     if uses_context_dir(eval_config):
-        return str((workspace_path / _RELATIVE_TRAJECTORY_PATH).resolve())
-    return _RELATIVE_TRAJECTORY_PATH
+        return str(trajectory_file.resolve())
+    return "../../agent/trajectory.json"
 ```
 
-Replace `artifacts_dir = str(workspace_path) if eval_config.skills_dir else None` (near `:309`) with `artifacts_dir = _resolve_artifacts_dir(workspace_path, eval_config)`, and the `"../../agent/trajectory.json"` literal in the trajectory hint with `_resolve_trajectory_path(workspace_path, eval_config)`; thread `eval_config`/`workspace_path` to that call site if it lacks them. Check with `rg -n 'agent/trajectory.json' src/nasde_toolkit/evaluator.py` that no other literal remains. If the import is circular, import `uses_context_dir` inside the two helpers.
+Replace `artifacts_dir = str(workspace_path) if eval_config.skills_dir else None` (near `:309`) with `artifacts_dir = _resolve_artifacts_dir(workspace_path, eval_config)`. The `_resolve_trajectory_path(trial_dir, eval_config)` call site above it stays as is. If the import is circular, import `uses_context_dir` inside the two helpers.
 
 `src/nasde_toolkit/evaluator_backends/__init__.py` — add before `else:` and update the error:
 
@@ -1630,7 +1645,7 @@ git commit -m "feat(examples): cursor-vanilla variants"
 
 **Files:**
 - Modify: `CHANGELOG.md`, `README.md`, `CLAUDE.md`, `ARCHITECTURE.md`
-- Modify: `.claude/skills/nasde-benchmark-runner/SKILL.md`, `.claude/skills/nasde-benchmark-creator/SKILL.md`, `.claude/skills/nasde-dev/SKILL.md`
+- Modify: `.claude/skills/nasde-benchmark-runner/SKILL.md`, `.claude/skills/nasde-benchmark-creator/SKILL.md`, `.claude/skills/nasde-dev/SKILL.md`, `.claude/skills/nasde-benchmark-calibration/SKILL.md`
 - Modify: `src/nasde_toolkit/scaffold/__init__.py`
 
 - [ ] **Step 1: CHANGELOG** — under `## [Unreleased]`, add an `### Added` section (create it above `### Changed` if absent):
@@ -1670,7 +1685,7 @@ At every location that enumerates agent families (agent types, variant files, sk
 | Auth | `CURSOR_API_KEY` (or `GROK_BUILD_API_KEY`, copied into it); `source scripts/export_cursor_api_key.sh` |
 | Name | "the Cursor Agent CLI (part of Grok Build)" on first mention per doc; say the `grok` CLI / Harbor `GrokBuild` is not used |
 | Effort levels (not enforced) | `low`/`medium`/`high`/`xhigh`/`max`; Harbor renders `model[effort=X]` |
-| Judge | `backend = "cursor"`: read-only `--mode ask`; `allowed_tools` warned + ignored; `max_turns` ignored; `skills_dir`/`mcp_config`/`append_system_prompt` via temp cwd `.cursor/` |
+| Judge | `backend = "cursor"`: read-only `--mode ask`; `allowed_tools` warned + ignored; `max_turns` ignored; `skills_dir`/`mcp_config`/`append_system_prompt` via temp cwd `.cursor/`; do not mix judge backends within one job — a Cursor judge and the Claude judge given the same model name share a score cluster (ADR-015 §9) |
 | Pricing | 3 bundled `cursor/*` entries; Teams/Enterprise Grok Build Token Rate via override; fallback `cost_source = "harbor:..."` |
 
 Skill docs under `.claude/skills/` source the bundled copy: `source $SKILL_SCRIPTS/export_cursor_api_key.sh`, as they do for the other export scripts; repo docs (README, CLAUDE.md) use `scripts/export_cursor_api_key.sh`.
@@ -1679,7 +1694,10 @@ Skill docs under `.claude/skills/` source the bundled copy: `source $SKILL_SCRIP
 - the per-OS auth table: a Cursor row (`.sh` on macOS/Linux, `.ps1` on Windows);
 - effort guidance: Cursor levels and the `model[effort=X]` rendering;
 - troubleshooting for model and effort: a rejected `cursor/<model>` slug or `[effort=X]` suffix comes from `cursor-agent`, not nasde (no preflight, as for Gemini);
-- cost guidance: `cost_source`, the Harbor fallback and the `*` marker (Task 9).
+- cost guidance: `cost_source`, the Harbor fallback and the `*` marker (Task 9);
+- judge / re-eval notes: do not run `nasde eval --eval-backend cursor` on a job another backend already judged with the same model name — the evaluations share a `(evaluator_model, dimensions_fingerprint)` cluster and get averaged (ADR-015 §9).
+
+`.claude/skills/nasde-benchmark-calibration/SKILL.md` gains the same judge-backend note, since it compares judge scores across rounds.
 
 - [ ] **Step 3: CLAUDE.md specifics**
 
@@ -1922,5 +1940,5 @@ Expected: no hits. Replace any with the real PR number and amend the Task 8 comm
 - **Spec coverage:** spec §1 economics → Task 1; §2 pricing → Task 2; agent → Task 3; runner/CLI → Task 4; judge, temp-cwd prompt hints, staging cleanup → Task 5; §6 auth scripts in both locations → Task 6; examples → Task 7; docs/skills → Task 8; §4 run-summary marker → Task 9; release gates (rule marker, bare slug, native skills, hooks, CLI name, placeholders) → Task 10; §8 Grok Build rebrand → Global Constraints (naming), Task 2 (source, Grok Build Token Rate), Tasks 4–6 (`GROK_BUILD_API_KEY`), Task 8 (prose), Task 10 Step 9 (CLI name).
 - **Review Focus:** every item maps to a named test or a Task 10 check.
 - **Claude/Codex unchanged:** `uses_context_dir` is false for every non-Cursor backend, and `test_resolve_*_unchanged_for_other_backends` / `_relative_otherwise` pin their prompts.
-- **Type consistency:** `_build_command_with_context(..., context_dir)` returns `list[str]` in both the implementation and the tests; `_resolve_artifacts_dir` / `_resolve_trajectory_path` take `(workspace_path, eval_config)` everywhere.
+- **Type consistency:** `_build_command_with_context(..., context_dir)` returns `list[str]` in both the implementation and the tests; `_resolve_artifacts_dir` takes `(workspace_path, eval_config)`; `_resolve_trajectory_path` keeps its existing `(trial_dir, eval_config) -> str | None` contract everywhere.
 - **Known gaps:** Task 9 test inputs follow the existing helpers in `tests/test_runner_economics.py`, which this plan does not restate; Task 10 Step 8's hook schema must be checked against Cursor's docs at run time.

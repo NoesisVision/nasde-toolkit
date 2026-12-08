@@ -29,8 +29,8 @@ Grok Build desktop app, and the Cursor CLI's successor is the Grok Build TUI
   Build plans) and keeps its state in `~/.grok`.
 - `cursor.com/docs/...` now redirects to `docs.grok.com/build`, which documents
   the `grok` CLI rather than `cursor-agent`.
-- The `grok` CLI does not work with a Cursor enterprise account (reported by
-  the nasde owner), while `cursor-agent` does.
+- The `grok` CLI does not work with a Cursor enterprise account (observed by
+  the ADR author), while `cursor-agent` does.
 
 The guiding requirement: Cursor behavior and decisions stay as close as
 possible to Claude support. Where the Cursor CLI has no public equivalent of a

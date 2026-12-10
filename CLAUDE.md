@@ -84,6 +84,10 @@ PRs, so release notes ship incomplete. The full post-change checklist
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full system architecture with diagrams (end-to-end flow, trial lifecycle, cloud sandbox providers, assessment evaluation). Keep it in sync with code changes.
 
+## Documentation site
+
+User documentation lives in `website/` (Starlight, published to GitHub Pages); `README.md` is a landing page. A user-visible change must update the matching page under `website/src/content/docs/` in the same PR. The change-type → page mapping is in the `nasde-dev` skill (section 1c). `ARCHITECTURE.md` is the full internal map; the site carries the simplified user-facing version. Check with `npm --prefix website run build` (runs the link validator).
+
 ## Architecture decisions
 
 - **CLI framework**: Typer with Rich markup mode. The `app` object in `cli.py` is the entry point registered in `pyproject.toml` as `nasde`.

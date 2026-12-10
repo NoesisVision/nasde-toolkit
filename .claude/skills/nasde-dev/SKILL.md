@@ -67,9 +67,34 @@ After any change to the evaluation pipeline, CLI flags, configuration schema, ag
 
 **Documentation:**
 - `CHANGELOG.md` — **add an entry under `## [Unreleased]`** in the right section (Added / Changed / Fixed / Removed / Security) for any user-visible change: new CLI flag, config field, behavior change, dependency bump, CVE pin, security fix. Add the `[#NN]` PR link-reference at the bottom. Easy to forget — do it as part of the change, not at release time. Format is [Keep a Changelog](https://keepachangelog.com/); see `docs/RELEASING.md`.
-- `README.md` — user-facing documentation (CLI options table, nasde.toml config reference, explanatory text). This is where most users look first.
+- `README.md` — landing page (what nasde is, install, quick start, links into the docs site). Reference material no longer lives here; update it only when the pitch, install steps or headline features change.
+- Docs site (`website/src/content/docs/`) — where users read documentation. See the mapping below.
 - `CLAUDE.md` — agent instructions (CLI reference, nasde.toml example, architecture decisions)
 - `ARCHITECTURE.md` — system architecture with mermaid diagrams (end-to-end flow, trial lifecycle, cloud sandbox providers, assessment evaluation)
+
+**Docs site (`website/src/content/docs/`)** — Starlight, published to GitHub Pages. Update the page that matches the change, in the same PR:
+
+| Change | Page |
+|---|---|
+| CLI command or flag | `reference/cli-reference.md` |
+| `nasde.toml` / `task.toml` / `variant.toml` field | `reference/configuration.md` |
+| Auth (Claude, Codex, Opik) | `reference/authentication.md` |
+| Trial artifacts, result files, aggregation and grouping keys | `getting-started/reading-results.md` |
+| Token usage, cost formula, pricing catalog | `concepts/token-cost.md` |
+| Calibration flow | `concepts/calibration.md` |
+| Plugins, skills, variants | `guides/plugins-and-skills.md` |
+| Run options and workflows, results export | `guides/running-benchmarks.md` |
+| Pipeline stages (trial lifecycle, evaluation) | `concepts/how-it-works.md` and `ARCHITECTURE.md` |
+| New error mode or workaround | `guides/troubleshooting.md` |
+
+`ARCHITECTURE.md` is the full internal map (every artifact, every stage, contributor-level detail). The site carries the simplified user-facing version of the same facts, so a change to one usually means checking the other. A new page also needs a sidebar entry in `website/astro.config.mjs`.
+
+Check the site builds (the build runs the link validator):
+
+```bash
+npm --prefix website ci
+npm --prefix website run build
+```
 
 **Examples:**
 - At least one example benchmark in `examples/` should demonstrate the new feature in a working configuration.

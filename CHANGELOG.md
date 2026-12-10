@@ -56,6 +56,10 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
   (all transitive) for the November-2026 advisory batch, incl.
   CVE-2026-111063..111066, CVE-2026-112907..112940, CVE-2026-114603,
   CVE-2026-49272 and CVE-2026-132276. ([#91], [#97])
+- Raised the `filelock` floor to `>=4.3.0` and pinned `semver>=3.1.3` (both
+  transitive via Harbor) for the December-2026 advisory batch:
+  CVE-2026-144333..144405 (filelock <4.3.0) and CVE-2026-140095
+  (semver <3.1.3).
 
 ## [0.7.0] — 2026-10-15
 

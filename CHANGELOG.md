@@ -59,7 +59,7 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
 - Raised the `filelock` floor to `>=4.3.0` and pinned `semver>=3.1.3` (both
   transitive via Harbor) for the December-2026 advisory batch:
   CVE-2026-144333..144405 (filelock <4.3.0) and CVE-2026-140095
-  (semver <3.1.3).
+  (semver <3.1.3). ([#101])
 
 ## [0.7.0] — 2026-10-15
 
@@ -760,4 +760,5 @@ Initial release under the **nasde-toolkit** name (rebrand from
 [#90]: https://github.com/NoesisVision/nasde-toolkit/pull/90
 [#91]: https://github.com/NoesisVision/nasde-toolkit/pull/91
 [#97]: https://github.com/NoesisVision/nasde-toolkit/pull/97
+[#101]: https://github.com/NoesisVision/nasde-toolkit/pull/101
 [gh-litellm-2026-04]: https://github.com/BerriAI/litellm/security/advisories/GHSA-xqmj-j6mv-4862

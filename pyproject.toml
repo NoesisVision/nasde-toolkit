@@ -104,11 +104,15 @@ dependencies = [
     "certifi>=2026.10.18",
     # Transitive via harbor / litellm / huggingface-hub. Pinned to fix the
     # November-2026 batch CVE-2026-112907..112915 and CVE-2026-112935..112940
-    # (filelock <4.2.1) — a major release of a dep nasde never calls directly.
-    "filelock>=4.2.1",
+    # (filelock <4.2.1) — a major release of a dep nasde never calls directly —
+    # and the December-2026 batch CVE-2026-144333..144405 (filelock <4.3.0).
+    "filelock>=4.3.0",
     # Transitive via opik / harbor (OpenTelemetry tracing). Pinned to fix
     # CVE-2026-114603 (opentelemetry-api <1.45.1).
     "opentelemetry-api>=1.45.1",
+    # Transitive via harbor (job diffing, opencode agent version checks).
+    # Pinned to fix CVE-2026-140095 (semver <3.1.3).
+    "semver>=3.1.3",
 ]
 
 [project.urls]

@@ -15,6 +15,10 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
   `gpt-6.1-terra` ($1/$5) and `gpt-5.4-nano` ($0.20/$1.25). Every existing
   entry was re-verified against the official pricing pages on 2026-11-27
   (rates unchanged, `as_of` moved to that date). ([#97])
+- Docs site: [Reading Your Results](https://noesisvision.github.io/nasde-toolkit/getting-started/reading-results/)
+  shows the trial directory layout and which scores are averaged together at
+  each level (reviewer pass, trial, run summary), including what is pooled
+  across tasks. ([#NN])
 
 ### Changed
 - **Harbor 0.24 → 0.27.** No change to `nasde.toml`, `variant.toml`, the

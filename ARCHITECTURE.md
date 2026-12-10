@@ -32,11 +32,11 @@ flowchart TB
     end
 
     subgraph ASSESSMENT ["3. Assessment evaluation (host machine, always local)"]
-        ARTIFACTS -->|"Harbor done,\nsandboxes torn down"| EVAL["evaluator.evaluate_job()"]
-        EVAL --> SDK["Pluggable backend:\nClaudeSubprocessBackend ('claude -p')\nor CodexSubprocessBackend ('codex exec')\n(local subprocess, opus by default)\ntools: Read/Glob/Grep + MCP\ncwd = artifacts/workspace/\n+ optional skills & system prompt"]
-        SDK --> SCORE["Score across N dimensions\n0-25 pts each"]
-        SCORE --> JSON_OUT["assessment_eval.json"]
-        SCORE --> OPIK_FB["Opik feedback scores\narch_*, reward, duration"]
+        ARTIFACTS -->|"per trial,\nas each one ends"| EVAL["evaluator.evaluate_and_record_trial()\neval_repetitions judge calls (default 3)"]
+        EVAL --> SDK["Pluggable backend:\nClaudeSubprocessBackend ('claude -p')\nor CodexSubprocessBackend ('codex exec')\n(local subprocess, claude-opus-5-5 by default)\ntools: Read/Glob/Grep + MCP\ncwd = artifacts/workspace/\n+ optional skills & system prompt"]
+        SDK --> SCORE["Score per dimension\n0..max_score, set per dimension"]
+        SCORE --> JSON_OUT["assessment_eval_N.json (one per judge call)\n→ assessment_summary.json"]
+        JSON_OUT --> OPIK_FB["Opik feedback scores\ndominant cluster mean:\narch_*, arch_*_std, eval_n,\nreward, duration_sec"]
     end
 
     TRACE -.-> OPIK_FB
@@ -65,9 +65,11 @@ sequenceDiagram
 
     H->>S: Create sandbox (Docker/Daytona/Modal/...)
     H->>A: setup(environment)
-    A->>A: super().setup() — standard init
+    A->>S: DNS resolution fix (cloud sandboxes)
     A->>S: upload CLAUDE.md → /app/CLAUDE.md
+    A->>S: upload skills → /app/.claude/skills/ + ~/.claude/skills/
     A->>S: upload .claude.json → /logs/agent/sessions/
+    A->>A: super().setup() — standard init (after uploads)
     H->>A: solve(task) with instruction.md
     A->>CC: Launch Claude Code in sandbox
     CC->>CC: Reads CLAUDE.md, configures MCP
@@ -148,7 +150,22 @@ The assessment evaluator reads artifacts that Harbor already copied from the san
 
 ## Assessment evaluation — LLM-as-a-Judge
 
-This is NASDE's key extension beyond default Harbor. It runs **entirely on the host machine**, outside of Harbor. After Harbor finishes all trials and sandboxes are torn down, NASDE invokes `evaluator.evaluate_job()` as a separate step.
+This is NASDE's key extension beyond default Harbor. It runs **entirely on the host machine**, outside of Harbor, on the artifacts Harbor copied out of the sandbox.
+
+- **`nasde run`** evaluates in a streaming fashion: a Harbor `on_trial_ended` hook starts
+  `evaluator.evaluate_and_record_trial()` for each trial as soon as it ends, while other trials
+  are still running (`runner._run_job_with_streaming_eval`). The run summary is printed after
+  all evaluations finish.
+- **`nasde eval JOB_DIR`** re-evaluates an existing job through `evaluator.evaluate_job()`.
+  `--eval-model` / `--eval-backend` override the judge for that invocation.
+
+**Repeated evaluations.** The judge is non-deterministic, so each trial is evaluated
+`eval_repetitions` times (default 3; `[evaluation] eval_repetitions` or `--eval-repetitions`).
+The repetitions of one trial run concurrently, and all judge calls share one semaphore
+(`--max-concurrent-eval`, default 10). Each call is written append-only as
+`assessment_eval_<N>.json`; `assessment_summary.json` is then rebuilt from all of them. How
+the evaluations are clustered and averaged is described in
+[Artifacts, statistics and discriminators](#artifacts-statistics-and-discriminators).
 
 ```mermaid
 flowchart TB
@@ -161,14 +178,15 @@ flowchart TB
 
     subgraph Evaluator["CLI subprocess as evaluator (pluggable backend)"]
         PROMPT["Composite prompt:\ninstruction + rubric +\ndimension constraints"]
-        SDK_RUN["Backend subprocess call:\n  claude -p --output-format json (default)\n  codex exec --json --quiet --full-auto\nConfigurable:\nmodel (default: opus for claude)\ntools (default: Read/Glob/Grep)\nMCP servers (optional)\nskills (optional, via --add-dir + cwd)\nsystem prompt (optional)\nmax_turns (default: 30)"]
+        SDK_RUN["Backend subprocess call:\n  claude -p --output-format json (default)\n  codex exec --json --full-auto\nConfigurable:\nmodel (default: claude-opus-5-5)\ntools (default: Read/Glob/Grep)\nMCP servers (optional)\nskills (optional, via --add-dir + cwd)\nsystem prompt (optional)\nmax_turns (default: 60)"]
         PARSE["Parse JSON from\nlast json code block"]
     end
 
-    subgraph Output["Output"]
-        SCORE["N dimensions × 0-25 pts each"]
-        FILE["assessment_eval.json"]
-        OPIK["Opik feedback scores"]
+    subgraph Output["Output (per judge call, repeated eval_repetitions times)"]
+        SCORE["N dimensions, each 0..its own max_score"]
+        FILE["assessment_eval_N.json (append-only)"]
+        SUMMARY["assessment_summary.json\n(per-cluster mean/std/min/max)"]
+        OPIK["Opik feedback scores\n(dominant cluster mean)"]
     end
 
     ARTIFACTS --> SDK_RUN
@@ -179,7 +197,8 @@ flowchart TB
     SDK_RUN --> PARSE
     PARSE --> SCORE
     SCORE --> FILE
-    SCORE --> OPIK
+    FILE --> SUMMARY
+    SUMMARY --> OPIK
 ```
 
 ---
@@ -223,7 +242,8 @@ The evaluator agent is configurable via `[evaluation]` in `nasde.toml`. All opti
 | `backend` | `claude` | Subprocess backend: `claude` (`ClaudeSubprocessBackend`) or `codex` (`CodexSubprocessBackend`) |
 | `model` | `claude-opus-5-5` | Evaluator model (Opus recommended for review quality) |
 | `dimensions_file` | `assessment_dimensions.json` | Path to scoring dimensions |
-| `max_turns` | `30` | Max conversation turns for evaluator |
+| `max_turns` | `60` | Max conversation turns for evaluator |
+| `eval_repetitions` | `3` | Judge evaluations per trial (override: `--eval-repetitions` on `run` / `eval`) |
 | `allowed_tools` | `["Read", "Glob", "Grep"]` | Tool whitelist for evaluator |
 | `mcp_config` | — | Path to MCP server config JSON (same format as Claude Code MCP config) |
 | `skills_dir` | — | Path to skills directory (copied into evaluator's `.claude/skills/`) |
@@ -232,8 +252,8 @@ The evaluator agent is configurable via `[evaluation]` in `nasde.toml`. All opti
 
 Backends are pluggable via the `EvaluatorBackend` Protocol in `src/nasde_toolkit/evaluator_backends/protocol.py`. Both current backends spawn a CLI subprocess — not a Python SDK call — so the evaluator inherits the user's existing CLI authentication (OAuth subscription or API key). This avoids Anthropic's SDK-billing restrictions on subscription accounts: running `claude -p` under your shell is billed the same as interactive use.
 
-- `ClaudeSubprocessBackend` invokes `claude -p --output-format json --model <model> --allowed-tools ... [--append-system-prompt ...] [--mcp-config ...] [--add-dir ...]`. The `--bare` flag is deliberately omitted so the CLI reads OAuth tokens from the keychain and auto-discovers skills.
-- `CodexSubprocessBackend` invokes `codex exec --json --quiet --full-auto --model <model> [--sandbox ...]` and parses the JSONL event stream emitted to stdout.
+- `ClaudeSubprocessBackend` invokes `claude -p --output-format json --model <model> --max-turns <n> --allowedTools ... [--append-system-prompt ...] [--mcp-config ...] [--add-dir ...]`. The `--bare` flag is deliberately omitted so the CLI reads OAuth tokens from the keychain and auto-discovers skills.
+- `CodexSubprocessBackend` invokes `codex exec --json --full-auto --skip-git-repo-check --color never --model <model>` and parses the JSONL event stream emitted to stdout.
 
 When `include_trajectory` is set to `true`, the evaluator prompt includes a reference to the agent's ATIF trajectory file (`agent/trajectory.json`), and the trial directory is added to the backend's `--add-dir` set so the evaluator can read it. This enables assessment dimensions that evaluate the agent's process (tool usage, efficiency, decision-making) alongside the final output. The trajectory file is not preprocessed — the evaluator reads it directly via the Read tool.
 
@@ -243,7 +263,7 @@ When `mcp_config` is set, its path is passed through to the backend CLI (`--mcp-
 
 ### Token & cost economics ([ADR-011](docs/adr/011-token-cost-metrics.md))
 
-Independently of the LLM judge, each trial's **token usage and cost** are read from the agent's `agent/trajectory.json` `final_metrics` (which Harbor writes for both Claude and Codex). A single extractor (`token_metrics.py`) computes `input = total_prompt_tokens` (full, cache included), `output = total_completion_tokens + reasoning_output_tokens`, the cache read/write volumes, and a **cache-aware USD cost** (ADR-014): fresh input at the full rate, cache writes at the cache-write rate, cache reads at the cached rate — what the API would bill for the run. The raw volumes stay in `token_usage`, so the cache-free ceiling is derivable offline; the scalar efficiency ratios were removed (ADR-011) — models are compared as a quality-vs-cost Pareto front. The same extractor feeds both the run path (`evaluator.py` → `assessment_summary.json`) and the export path (`results_exporter.py` → `metrics.json`), so they cannot diverge. Prices come from a bundled, versioned `pricing.toml`; an unpriced model leaves cost null (token metrics still computed). `nasde run` prints a per-`(agent, model)` cost table after assessment completes.
+Independently of the LLM judge, each trial's **token usage and cost** are read from the agent's `agent/trajectory.json` `final_metrics` (which Harbor writes for both Claude and Codex). A single extractor (`token_metrics.py`) computes `input = total_prompt_tokens` (full, cache included), `output = total_completion_tokens + reasoning_output_tokens`, the cache read/write volumes, and a **cache-aware USD cost** (ADR-014): fresh input at the full rate, cache writes at the cache-write rate, cache reads at the cached rate — what the API would bill for the run. The raw volumes stay in `token_usage`, so the cache-free ceiling is derivable offline; the scalar efficiency ratios were removed (ADR-011) — models are compared as a quality-vs-cost Pareto front. The same extractor feeds both the run path (`evaluator.py` → `assessment_summary.json`) and the export path (`results_exporter.py` → `metrics.json`), so they cannot diverge. Prices come from a versioned catalog merged per model from three layers (ADR-013): `<project>/pricing.toml` > `~/.nasde/pricing.toml` > the bundled `pricing.toml`; `nasde pricing show [--show-source]` prints the effective catalog. An unpriced model leaves cost null (token metrics still computed). `nasde run` prints a per-`(agent, model, reasoning effort)` cost table after assessment completes, followed by the prices used for the models in the run.
 
 ---
 
@@ -269,32 +289,46 @@ classDiagram
     class ConfigurableClaude {
         -_sandbox_files: dict~str, str~
         +setup(environment)
+        -_ensure_dns_resolution(environment)
         -_upload_sandbox_files(environment)
         +name() str
     }
     class ConfigurableCodex {
         -_sandbox_files: dict~str, str~
         +setup(environment)
+        -_ensure_dns_resolution(environment)
         -_upload_sandbox_files(environment)
         +name() str
     }
     class ConfigurableGemini {
         -_sandbox_files: dict~str, str~
         +setup(environment)
+        -_inject_oauth_if_needed(environment)
+        -_ensure_dns_resolution(environment)
         -_upload_sandbox_files(environment)
-        +create_run_agent_commands(instruction) list
         +name() str
     }
     ClaudeCode <|-- ConfigurableClaude
     Codex <|-- ConfigurableCodex
     GeminiCli <|-- ConfigurableGemini
 
-    note for ConfigurableClaude "Injects CLAUDE.md, .claude/skills/ into sandbox"
-    note for ConfigurableCodex "Injects AGENTS.md, .agents/skills/ into sandbox"
-    note for ConfigurableGemini "Injects GEMINI.md, .gemini/skills/ into sandbox\nAuto-injects OAuth creds from ~/.gemini/oauth_creds.json"
+    note for ConfigurableClaude "Injects CLAUDE.md and .claude/skills/ via sandbox_files"
+    note for ConfigurableCodex "Injects AGENTS.md via sandbox_files\nSkills go through Harbor's native skill injection"
+    note for ConfigurableGemini "Injects GEMINI.md via sandbox_files\nSkills go through Harbor's native skill injection\nAuto-injects OAuth creds from ~/.gemini/oauth_creds.json"
 ```
 
-Harbor natively handles auth, MCP servers, model selection, and timeout for all agents. `ConfigurableClaude`, `ConfigurableCodex`, and `ConfigurableGemini` each add **one thing**: declarative file mapping from host to the sandbox via `sandbox_files` in `harbor_config.json`. `ConfigurableGemini` additionally handles OAuth credential injection and DNS resolution for cloud sandboxes. The agent type is auto-detected from the variant's instruction file (`CLAUDE.md` → Claude, `AGENTS.md` → Codex, `GEMINI.md` → Gemini).
+Harbor natively handles auth, MCP servers, model selection, and timeout for all agents. `ConfigurableClaude`, `ConfigurableCodex`, and `ConfigurableGemini` each add declarative file mapping from host to the sandbox via `sandbox_files` in `harbor_config.json`, plus a DNS resolution fix for cloud sandboxes. `ConfigurableGemini` additionally handles OAuth credential injection. The agent type is declared in the variant's `variant.toml` (`agent = "claude" | "codex" | "gemini"`), which selects the agent class.
+
+### Skill routing per agent (ADR-012)
+
+Claude Code discovers skills from its working directory, so Claude skills ride `sandbox_files`
+into `/app/.claude/skills/<name>/` (and `~/.claude/skills/<name>/`). Codex and Gemini discover
+skills **only from a HOME-scoped directory** (`$HOME/.agents/skills`, `~/.gemini/skills`), never
+from `/app`. Their skills are therefore not uploaded as sandbox files: nasde lists the skill
+directories in Harbor's native `config.agent.skills` (`runner._collect_native_skill_dirs`), and
+Harbor copies them into the HOME-scoped location inside the agent's `run()`. The list is
+regenerated each run and tracked via `_nasde_derived_skills`, so a removed skill drops out and a
+hand-authored entry is preserved.
 
 ---
 
@@ -303,17 +337,37 @@ Harbor natively handles auth, MCP servers, model selection, and timeout for all 
 Each benchmark defines its **own set of variants** — there are no globally shared variants. A variant represents a specific agent configuration to be compared against other variants on the same set of tasks.
 
 Each variant is a directory under `variants/<variant-name>/` containing:
-- `variant.toml` — **required**, declares the agent type (`agent = "claude"`, `agent = "codex"`, or `agent = "gemini"`)
+- `variant.toml` — **required**, declares the agent type (`agent = "claude"`, `agent = "codex"`, or `agent = "gemini"`) and the `model` (required, no project-level default). Optional: `reasoning_effort`, `tasks` (restricts the variant to the listed tasks) and `[[skill]]` entries (skill-by-reference, below)
 - `CLAUDE.md` — Claude Code instructions injected into `/app/CLAUDE.md` (for Claude variants)
 - `AGENTS.md` — Codex instructions injected into `/app/AGENTS.md` (for Codex variants)
 - `GEMINI.md` — Gemini CLI instructions injected into `/app/GEMINI.md` (for Gemini variants)
-- `skills/` — Claude skill snapshots, each `skills/<name>/SKILL.md` injected into `/app/.claude/skills/<name>/SKILL.md` (optional)
-- `agents_skills/` — Codex skill snapshots, each `agents_skills/<name>/` injected recursively into `/app/.agents/skills/<name>/` (optional)
-- `gemini_skills/` — Gemini skill snapshots, each `gemini_skills/<name>/` injected recursively into `/app/.gemini/skills/<name>/` and `~/.gemini/skills/<name>/` (optional)
-- `harbor_config.json` — agent import path + `sandbox_files` mapping (auto-generated from `variant.toml` if absent)
+- `skills/` — Claude skill snapshots, each `skills/<name>/` injected whole (including `references/` and sibling files) into `/app/.claude/skills/<name>/` (optional)
+- `agents_skills/` — Codex skill snapshots, each `agents_skills/<name>/` registered through Harbor's native skill injection into `$HOME/.agents/skills/<name>/` (optional)
+- `gemini_skills/` — Gemini skill snapshots, each `gemini_skills/<name>/` registered through Harbor's native skill injection into `~/.gemini/skills/<name>/` (optional)
+- `harbor_config.json` — agent import path, `sandbox_files` mapping and native `skills` list (auto-generated from `variant.toml` if absent)
 - `claude_config.json` — MCP server configuration, Claude only (optional)
 
-Variants can differ along many axes: agent type, instruction specificity, skill combinations, tool access, constraints, prompting techniques. Cross-agent comparison (e.g. Claude vs Codex vs Gemini on the same tasks) is a key use case.
+Variants can differ along many axes: agent type, model, reasoning effort, instruction specificity, skill combinations, tool access, constraints, prompting techniques. Cross-agent comparison (e.g. Claude vs Codex vs Gemini on the same tasks) is a key use case.
+
+Model priority is `--model` > `variant.toml model`; reasoning effort is `--effort` >
+`variant.toml reasoning_effort` > unset (the agent family's own default). The effort is passed
+to Harbor as the agent's `reasoning_effort` kwarg without local validation and is read back
+from the trial's `config.json` when results are stamped.
+
+### Plugins and skill-by-reference (ADR-009)
+
+Two declarations bring skills and tools into the sandbox without copying them under `variants/`:
+
+- **`[[skill]]` in `variant.toml`** references a whole skill directory by path (optional git
+  `ref`, read from a temporary worktree). It is routed per agent exactly like a snapshot skill:
+  staged into `/app/.claude/skills/<name>/` for Claude, added to the native `skills` list for
+  Codex and Gemini.
+- **`[nasde.plugin]` in `task.toml`** ships a local Claude Code plugin (a directory with
+  `.claude-plugin/plugin.json`). `docker.ensure_task_plugin()` stages the plugin tree into the
+  active Docker build context and appends a fenced `COPY` + build stage to the Dockerfile;
+  `plugin_registration.py` registers the plugin's skills (same per-agent routing) and writes its
+  MCP server into the task's `task.toml` between sentinel comments, leaving an author-declared
+  server of the same name untouched.
 
 ---
 
@@ -326,8 +380,8 @@ flowchart LR
         TRACE["Automatic trace\nname: agent/trial\n+ spans per step\n+ token usage"]
     end
 
-    subgraph Assessment_Upload["After assessment eval"]
-        EVAL["evaluator.evaluate_job()"]
+    subgraph Assessment_Upload["After a trial's assessment evals"]
+        EVAL["assessment_summary.json\n(dominant cluster)"]
         SEARCH["search_traces()\nby name agent/trial"]
         FB["log_traces_feedback_scores()"]
     end
@@ -337,12 +391,12 @@ flowchart LR
     EVAL --> SEARCH
     SEARCH --> FB
 
-    FB --> SCORES["Feedback scores:\narch_<dimension>\narch_total\nreward\nduration_sec"]
+    FB --> SCORES["Feedback scores:\narch_<dimension> + arch_<dimension>_std\narch_total + arch_total_std\neval_n\nreward\nduration_sec"]
 ```
 
 Two integration points:
 1. **`track_harbor()`** — Opik's monkey-patch over Harbor. Automatically creates traces with agent steps, token usage, and duration
-2. **`evaluate_job() --with-opik`** — finds the existing trace by name `agent_name/trial_name`, attaches feedback scores
+2. **Feedback upload with `--with-opik`** (on `nasde run` and `nasde eval`) — finds the existing trace by name `agent_name/trial_name` and attaches feedback scores. The values are the **dominant cluster's means** across the trial's evaluations (plus the per-dimension std and `eval_n`), not the last evaluation.
 
 ---
 
@@ -362,19 +416,28 @@ sequenceDiagram
     Runner->>Runner: Merge variant config + registry + CLI params
     Runner->>Runner: Set environment = {"type": "daytona"}
 
-    Runner->>Harbor: JobConfig.model_validate(merged) → Job.run()
-    Harbor-->>Runner: Results in jobs/timestamp/
-
     Runner->>Runner: unset CLAUDECODE
-    Runner->>Eval: evaluate_job(job_dir, with_opik)
-    Eval->>Eval: For each trial in job_dir
-    Eval-->>Runner: assessment_eval.json + Opik feedback
+    Runner->>Harbor: JobConfig.model_validate(merged) → Job.run()
+
+    loop each trial, as it ends
+        Harbor-->>Runner: on_trial_ended (trial dir in jobs/job-name/)
+        Runner->>Eval: evaluate_and_record_trial(trial_dir, with_opik)
+        Eval->>Eval: eval_repetitions judge calls, concurrently
+        Eval-->>Runner: assessment_eval_N.json + assessment_summary.json + Opik feedback
+    end
+
+    Harbor-->>Runner: Job finished
+    Runner->>Runner: Wait for remaining evaluations
+    Runner->>User: Run summary (score, tokens, cost per configuration)
 ```
 
+With `--without-eval` the runner only runs the Harbor job and prints the summary; `nasde eval
+JOB_DIR` can evaluate the job later.
+
 The runner builds a **merged config** by combining:
-- `variants/<name>/harbor_config.json` — agent definition (import path, sandbox_files)
+- `variants/<name>/harbor_config.json` — agent definition (import path, sandbox_files, native skills)
 - Task registry — discovered from `tasks/` directory
-- CLI parameters — model, timeout, harbor_env, task filter
+- CLI parameters — model, effort, timeout, harbor_env, task filter, attempts, job suffix
 
 ---
 
@@ -441,7 +504,7 @@ flowchart TB
 
     subgraph S3["3. Trial summary: rebuilt from all evaluations after each round"]
         direction LR
-        CLUSTER["groups, one per cluster<br/>n, dominant<br/>per dimension: mean, std, min, max<br/>normalized_score: mean, std, min, max"]
+        CLUSTER["groups, one per cluster<br/>n, dominant<br/>per dimension: mean, std, min, max<br/>normalized_score: mean, std, min, max<br/>total_score mean, reward, duration mean"]
         ECON["economics, once per trial<br/>token_usage, cost_usd, pricing_as_of"]
         SUM["assessment_summary.json<br/>task_name, trial_name, agent_name,<br/>model_name, reasoning_effort,<br/>groups + economics"]
     end
@@ -449,7 +512,7 @@ flowchart TB
     subgraph S4["4. Job views: after assessment"]
         direction LR
         TABLE["nasde run results table, console only<br/>trials, score mean and std across trials,<br/>tokens mean and std, cost mean and std"]
-        OPIK["Opik trace of the trial, with --with-opik<br/>feedback scores: arch_DIM, arch_DIM_std,<br/>arch_total, arch_total_std, eval_n, reward"]
+        OPIK["Opik trace of the trial, with --with-opik<br/>feedback scores: arch_DIM, arch_DIM_std,<br/>arch_total, arch_total_std, eval_n,<br/>reward, duration_sec"]
     end
 
     subgraph S5["5. On demand"]
@@ -483,10 +546,10 @@ Thick arrows are the two places where values are averaged.
 
 | Level | One unit is | Discriminator | Where it comes from | Statistics at this level |
 |---|---|---|---|---|
-| Evaluation | one judge call | `evaluator_model`, `dimensions_fingerprint`, `timestamp` | `[evaluation] model` as written; first 12 hex chars of the sha256 of the normalized dimensions JSON | raw scores, no aggregation |
-| Cluster | evaluations of one trial that share a judge and a rubric | `(evaluator_model, dimensions_fingerprint)` | the stamps on `assessment_eval_N.json` | `n`, mean, sample std, min, max per dimension and for `normalized_score`; `dominant` = largest cluster, newest on a tie |
+| Evaluation | one judge call | `evaluator_model`, `dimensions_fingerprint` (`timestamp` is stamped too, but only breaks ties for `dominant`; it is not a grouping key) | the judge model as configured (`[evaluation] model`, or `--eval-model` on `nasde eval`); first 12 hex chars of the sha256 of the normalized dimensions JSON | raw scores, no aggregation |
+| Cluster | evaluations of one trial that share a judge and a rubric | `(evaluator_model, dimensions_fingerprint)` | the stamps on `assessment_eval_N.json` | `n`, mean, sample std, min, max per dimension and for `normalized_score`; mean `total_score` and mean duration; the verifier reward; `dominant` = largest cluster, newest on a tie. With `n` = 1 the std is `0.0` |
 | Trial | one agent run | `task_name`, `trial_name`, `agent_name`, `model_name`, `reasoning_effort` | `result.json` and `config.json`; `reasoning_effort` is `""` when the run set no override | token usage and cost, computed once per trial, not per evaluation |
-| Run summary | all trials of one job with the same configuration | `(agent_name, model_name, reasoning_effort)` | `assessment_summary.json` of every trial in the job | trial count; mean and sample std across trials of score, tokens and cost |
+| Run summary | all trials of one job with the same configuration | `(agent_name, model_name, reasoning_effort)` | `assessment_summary.json` of every trial in the job | trial count; mean and sample std across trials of score, tokens and cost. With one trial there is no std and the bare value is printed |
 | Export | one trial | `(job, trial)` directory; `model_name` in `pricing_used.json` | job and trial directory names | `metrics.json`: dominant cluster score, its std and `n`, economics |
 | Calibration | one trial | base branch `(repo, commit)`, feature branch per trial | the trial workspace's git repo | none, the PR body shows the dominant cluster |
 
@@ -530,15 +593,28 @@ jobs/<job-name>/
 
 ```
 src/nasde_toolkit/
-  cli.py                   # Typer CLI (init, run, eval + harbor/opik pass-through)
+  cli.py                   # Typer CLI (init, run, eval, results-export, calibrate, pricing, install-skills + harbor/opik pass-through)
+  banner.py                # CLI startup banner
+  update_check.py          # Cached check for a newer nasde release
   config.py                # nasde.toml + task.toml parsing into dataclasses
-  runner.py                # Harbor Python API — variant resolution, config merging, Job execution
-  evaluator.py             # Post-hoc assessment — builds the prompt, delegates to a pluggable subprocess backend
+  runner.py                # Harbor Python API — variant resolution, config merging, Job execution, run summary
+  evaluator.py             # Post-hoc assessment — builds the prompt, delegates to a pluggable subprocess backend, aggregates evaluations
   evaluator_backends/
     protocol.py            # EvaluatorBackend Protocol + factory
     claude_subprocess.py   # `claude -p --output-format json` backend (default)
-    codex_subprocess.py    # `codex exec --json --quiet --full-auto` backend
-  docker.py                # Docker environment helpers
+    codex_subprocess.py    # `codex exec --json --full-auto` backend
+  eval_migration.py        # Hidden `nasde migrate-evals` — normalizes legacy single-file evaluations
+  workspace_diff.py        # Agent diff capture (`git diff HEAD` + untracked) for the judge and exports
+  token_metrics.py         # Token usage + cost from trajectory final_metrics (ADR-011/014)
+  pricing.py / pricing.toml # Layered model price catalog (ADR-013)
+  pricing_report.py        # Rich table of the effective price catalog
+  results_exporter.py      # `nasde results-export` — trial artifact essence to a plain directory
+  calibration_publisher.py # `nasde calibrate` — publish trials as PRs/MRs, pull review comments (ADR-010)
+  calibration_resolve.py   # Resolve the calibration sink repo
+  git_platform_backends/   # GitPlatformBackend Protocol, gh/glab backends, git push layer
+  docker.py                # Docker environment helpers ([nasde.source] + [nasde.plugin] staging)
+  plugin_registration.py   # Skill + MCP registration for [nasde.plugin] and [[skill]]
+  skills_installer.py      # `nasde install-skills` — copies bundled authoring skills
   scaffold/                # Project scaffolding templates
   agents/
     configurable_claude.py # Harbor-compatible Claude Code agent with sandbox file injection

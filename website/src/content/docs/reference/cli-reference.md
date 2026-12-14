@@ -74,9 +74,19 @@ Authentication is covered in [Authentication & Opik](/nasde-toolkit/reference/au
 | `--timeout` | Agent timeout in seconds |
 | `--with-opik` | Enable Opik tracing |
 | `--without-eval` | Skip assessment evaluation |
-| `--eval-backend` | Judge backend override for this run: `claude`, `codex` or `cursor` |
 | `--eval-repetitions` | Judge evaluations per trial (default: from `nasde.toml [evaluation]`, fallback 3) |
 | `--max-concurrent-eval` | Max concurrent assessment evaluations (default: 10) |
 | `--harbor-env` | Harbor execution environment (`docker`, `daytona`, `modal`, `e2b`, `runloop`, `gke`) |
 | `--job-suffix` | Custom suffix for the job directory name (default: random 6-char hex) |
+| `--project-dir`, `-C` | Path to evaluation project |
+
+## `nasde eval` options
+
+| Flag | Description |
+|------|-------------|
+| `--with-opik` | Upload scores to Opik |
+| `--eval-repetitions` | Judge evaluations per trial (default: from `nasde.toml [evaluation]`, fallback 3) |
+| `--eval-model` | Judge model override for this run (overrides `nasde.toml [evaluation] model`) |
+| `--eval-backend` | Judge backend override for this run: `claude`, `codex` or `cursor` |
+| `--max-concurrent-eval` | Max concurrent assessment evaluations (default: 10) |
 | `--project-dir`, `-C` | Path to evaluation project |

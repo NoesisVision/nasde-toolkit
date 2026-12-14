@@ -319,6 +319,7 @@ E2E (each run individually authorized — spends tokens):
    workspace; run the Cursor judge once with cwd = workspace and once with a
    context option (`--add-dir` workspace). Record whether the hook fires in
    each case in ADR-015 §6 and the runner skill. Either result ships.
+   Done 2026-12-14 (inconclusive); results in ADR-015 §6.
 7. CLI name (no tokens): after `curl https://cursor.com/install -fsS | bash`,
    `cursor-agent --version` works and `cursor-agent --help` still lists
    `--trust`, `--mode`, `--add-dir` and `--approve-mcps`. If `cursor-agent`

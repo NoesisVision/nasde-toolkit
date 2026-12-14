@@ -269,6 +269,8 @@ reasoning_effort = "high"
 
 **Judge:** `[evaluation] backend = "cursor"` (or `--eval-backend cursor`) runs the judge read-only via `cursor-agent -p --mode ask`; `allowed_tools` is ignored with a warning and `max_turns` is ignored. **Do not mix judge backends within one job** — a Cursor judge and the Claude judge given the same model name share one `(evaluator_model, dimensions_fingerprint)` cluster and their evaluations get averaged, so never run `nasde eval --eval-backend cursor` on a job another backend already judged with the same model name (ADR-015).
 
+**Judge release-gate results (2026-12-14, cursor-agent 2026.12.10):** the `append_system_prompt` rule loads, and a workspace `.cursor/hooks.json` hook did not fire (inconclusive: the hook schema was not verified); details in ADR-015 §6.
+
 ### Cross-agent comparison (Claude vs Codex vs Gemini vs Cursor)
 
 Set up all auth tokens first (see Authentication setup above), then run:

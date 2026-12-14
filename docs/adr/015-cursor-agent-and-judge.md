@@ -72,7 +72,10 @@ flags.
    (`base[...]`) keeps Harbor's `[effort=X]` merge, since the CLI documents
    brackets for parameterized models. A model with no suffixed variants
    (`composer-2.5`) rejects effort at run time with the CLI's own "Cannot use
-   this model" error; there is no local allow-list. Verified 2026-12-14 with
+   this model" error; there is no local allow-list. The levels differ per
+   model (`cursor-agent models` lists `claude-opus-5-5` only as
+   `-low`/`-medium`/`-high`, `claude-sonnet-5-5` up to `-max`), so any level a
+   model does not list fails the same way. Verified 2026-12-14 with
    cursor-agent 2026.12.10: the CLI rejects `[effort=X]` for these models and
    lists effort as suffixed slugs.
 5. **Auth.** `CURSOR_API_KEY` (Harbor's only mechanism), required by
@@ -137,6 +140,21 @@ flags.
      stop and decide; do not switch to a cwd route silently;
    - the hooks check below.
 
+   Results (2026-12-14, `cursor-agent` 2026.12.10):
+   - The always-apply rule loads from the temp cwd (the marker check returned
+     `RULE LOADED`), so the rule route stays.
+   - `cursor-agent` still exists under that name, and `--help` lists
+     `--trust`, `--mode`, `--add-dir`, `--approve-mcps` and `--output-format`.
+   - Native skill discovery works: the agent read
+     `/root/.cursor/skills/refactor/SKILL.md`.
+   - Hooks: a workspace `.cursor/hooks.json` `beforeSubmitPrompt` hook did not
+     fire, neither with cwd = workspace nor from an `--add-dir` root.
+     Inconclusive: the hook schema was not checked against `cursor-agent`
+     docs, so the file may simply have been ignored. This does not show that
+     hooks never run; the limitation below stands.
+   - Agent e2e: reward 1.0, and nasde's `cost_usd` equals Harbor's
+     `total_cost_usd`.
+
    Alternative considered: a `sessionStart` hook returning
    `additional_context`, which the docs describe as added to the initial
    system context. Rejected:
@@ -177,7 +195,11 @@ flags.
    change every Cursor judge prompt for an unmeasured risk. A release-gate
    check plants a `hooks.json` in a workspace and records whether it fires
    from cwd and from an `--add-dir` root; either outcome ships, and this
-   section and the runner skill state the result.
+   section and the runner skill state the result (inconclusive, see Results
+   above). With `mcp_config` set, the judge runs `--approve-mcps` with
+   `--add-dir <workspace>`; if `cursor-agent` reads `.cursor/mcp.json` from
+   added dirs, an agent-written MCP server could be auto-approved and run on
+   the host. Unverified.
 7. **Pricing.** Bundled `cursor/*` entries at the published list rates
    (docs.grok.com/build/agents-window/models-and-pricing, formerly
    cursor.com/docs/models-and-pricing; re-checked 2026-12-02, unchanged). No
@@ -222,7 +244,12 @@ flags.
    steps are left without metrics. Verified 2026-12-14 with `cursor-agent`
    2026.12.10: no per-call `usage` events are emitted; only the final
    `result` event carries usage. Per-call events, if the CLI adds them, take
-   precedence automatically.
+   precedence automatically. If a future CLI sends per-call usage for only
+   some model calls, the per-call path is used: steps without usage get no
+   metrics (so no Opik span), and the trace total falls short of the run
+   total. Release-gate result (2026-12-14): a real `--with-opik` trial showed
+   all 7 agent spans, and the trace total (119,703 prompt tokens, $0.034551)
+   equals the run total.
 9. **Deliberately unchanged (reviewed, not done).**
    - *Model-name normalization.* `cursor/<slug>` is validated by Harbor only
      as `provider/model`. A bare slug (`composer-2.5`) fails in every trial,
@@ -303,5 +330,7 @@ flags.
   listed twice (no error, slightly more context). Not filtered; revisit if
   observed.
 - Cursor's prices change often; the three bundled entries need re-verification
-  like every other catalog entry. Unbundled or effort-suffixed slugs fall back
-  to Harbor's estimate, flagged by `cost_source`.
+  like every other catalog entry. Pricing keys on the base slug
+  (`cursor/claude-opus-5-5`), never on the rendered `-high` slug. A `cursor/*`
+  model missing from the catalog falls back to Harbor's estimate, flagged by
+  `cost_source`.

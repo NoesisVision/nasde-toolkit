@@ -308,6 +308,7 @@ E2E (each run individually authorized — spends tokens):
    `append_system_prompt` that asks for a marker at the start of the reply,
    and confirm the reply starts with it. If not, switch
    `append_system_prompt` to a prompt prefix.
+   Done 2026-12-14 (rule loads); results in ADR-015 §6.
 4. Verify `cursor-agent` accepts a bare base slug (`claude-opus-5-5` with and
    without `[effort=...]`); if not, revisit pricing keys with the user. Same
    auth as item 1.
@@ -315,6 +316,7 @@ E2E (each run individually authorized — spends tokens):
    throwaway variant with a `cursor_skills/` skill; confirm
    in headless `--yolo --print` mode that the agent reads it from
    `~/.cursor/skills/`. ADR-012 exists because a cwd route silently failed.
+   Done 2026-12-14 (skill discovered); results in ADR-015 §6.
 6. Judge hooks: plant a `.cursor/hooks.json` that touches a sentinel file in a
    workspace; run the Cursor judge once with cwd = workspace and once with a
    context option (`--add-dir` workspace). Record whether the hook fires in
@@ -325,6 +327,7 @@ E2E (each run individually authorized — spends tokens):
    `--trust`, `--mode`, `--add-dir` and `--approve-mcps`. If `cursor-agent`
    is gone, stop: switch the judge to `agent` and check whether Harbor's
    `CursorCli` has followed (ADR-015 §6).
+   Done 2026-12-14 (name and flags present); results in ADR-015 §6.
 
 Items 3–7 are release gates, run before release, not before merge.
 

@@ -12,23 +12,22 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
 ### Added
 - **Cursor support (agent + judge).** Variants can run the Cursor Agent CLI
   (`cursor-agent`, now part of Grok Build; the `grok` CLI is not used) with
-  `agent = "cursor"` and a prefixed model
-  (`model = "cursor/composer-2.5"`); instructions come from `AGENTS.md`,
-  skills from `cursor_skills/` (native `~/.cursor/skills`), effort from
-  `reasoning_effort` (keep `model` as the base slug; nasde passes
-  `cursor-agent` the suffixed slug it lists, e.g. `claude-opus-5-5-high`;
-  `composer-2.5` has no effort variants and rejects effort at run time).
-  Auth is `CURSOR_API_KEY` or `GROK_BUILD_API_KEY`
+  `agent = "cursor"` and a prefixed model (`model = "cursor/composer-2.5"`);
+  instructions come from `AGENTS.md`, skills from `cursor_skills/` (native
+  `~/.cursor/skills`), effort from `reasoning_effort` (keep `model` as the
+  base slug; nasde passes `cursor-agent` the suffixed slug it lists, e.g.
+  `claude-opus-5-5-high`; `composer-2.5` has no effort variants and rejects
+  effort at run time). Auth is `CURSOR_API_KEY` or `GROK_BUILD_API_KEY`
   (`source scripts/export_cursor_api_key.sh`). `[evaluation] backend =
   "cursor"` (or `--eval-backend cursor`) runs the judge read-only via
   `cursor-agent -p --mode ask`. Cursor agent steps reach Opik with a correct
   trace token/cost total: `cursor-agent` 2026.12.10 sends no per-call usage,
-  so the run totals sit on the last agent step (others zero); per-call usage,
-  if the CLI adds it, is used instead. Bundled prices for `cursor/composer-2.5`,
-  `cursor/claude-opus-5-5` and `cursor/claude-sonnet-5-5` (list rates, no
-  Teams/Enterprise Grok Build Token Rate); other `cursor/*` models fall back
-  to Harbor's estimate.
-  Every trial's economics gain `cost_source`. The run summary marks
+  so the run totals sit on the last agent step (others zero); per-call
+  usage, if the CLI adds it, is used instead. Bundled prices for
+  `cursor/composer-2.5`, `cursor/claude-opus-5-5` and
+  `cursor/claude-sonnet-5-5` (list rates, no Teams/Enterprise Grok Build
+  Token Rate); other `cursor/*` models fall back to Harbor's estimate. Every
+  trial's economics gain `cost_source`. The run summary marks
   Harbor-estimated costs with `*`. See ADR-015. ([#18-krz])
 - Bundled prices for `claude-fable-5-2` ($8/$40 per 1M tokens; cache read
   $0.20 = 0.025x input), `gpt-6.2-astra` ($8/$40), `gpt-6.2-sol` ($2/$10),

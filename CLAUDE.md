@@ -146,6 +146,9 @@ nasde run [OPTIONS]              # Run benchmark (Harbor trial + assessment eval
 nasde eval JOB_DIR [OPTIONS]     # Re-run assessment on existing job
   --with-opik                        # Upload scores to Opik
   --eval-repetitions INT             # Judge evaluations per trial (default: nasde.toml [evaluation], fallback 3)
+  --eval-model TEXT                  # Override the judge model from nasde.toml [evaluation] for this run
+  --eval-backend TEXT                # Override the judge backend for this run: claude | codex | cursor
+  --max-concurrent-eval INT          # Max concurrent assessment evaluations (default: 10)
   -C, --project-dir PATH
 
 nasde results-export PATHS... [OPTIONS]   # [EXPERIMENTAL] Export trial artifact essence to a plain dir

@@ -83,6 +83,12 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
   transitive via Harbor) for the December-2026 advisory batch:
   CVE-2026-144333..144405 (filelock <4.3.0) and CVE-2026-140095
   (semver <3.1.3). ([#101])
+- `pip-audit` temporarily ignores four orjson advisories (PYSEC-2026-4403..4406 /
+  CVE-2026-111182, CVE-2026-111186, CVE-2026-111189, CVE-2026-120506). They are
+  real, but orjson 3.13.0 is the latest release and no fix exists yet; orjson
+  enters only transitively via `opik`, which serializes trace data nasde builds
+  itself. Remove the ignores and raise the floor once orjson ships a fix.
+  ([#104])
 
 ## [0.7.0] — 2026-10-15
 

@@ -10,7 +10,8 @@ nasde supports Claude Code, Codex and Gemini CLI as agents, and Claude/Codex
 as judges. Cursor's `cursor-agent` CLI is the fourth family users want to
 benchmark. Harbor 0.27 ships a `CursorCli` installed agent (install,
 stream-json → ATIF trajectory, MCP via `~/.cursor/mcp.json`, native skills via
-`~/.cursor/skills`, `reasoning_effort` folded into `model[effort=X]`). It was
+`~/.cursor/skills`, `reasoning_effort` folded into `model[effort=X]`, which
+nasde overrides; see Decision 4). It was
 first checked against Harbor 0.24 and re-checked against 0.27 on 2026-12-02;
 the parts this ADR relies on are unchanged.
 
@@ -62,10 +63,18 @@ flags.
      third skill-routing style. Rejected: more code than one dict entry.
    - Reuse Claude's `skills/` → `/app/.claude/skills/`: no new code, but
      discovery depends on Cursor's third-party setting. Rejected.
-4. **Effort.** Base model slug + `reasoning_effort`, as for every other
-   family. Cursor's effort-suffixed slugs (`claude-opus-5-5-high`) are not the
-   documented convention: they would hide effort inside the model name and
-   break per-`(agent, model, effort)` grouping and exact-match pricing.
+4. **Effort.** Variants declare the base model slug + `reasoning_effort`, as
+   for every other family, so `config.json` `model_name`, the per-`(agent,
+   model, effort)` grouping and exact-match pricing all keep the base slug.
+   `ConfigurableCursor._model_arg` renders the `--model` value as
+   `<slug>-<effort>` (`cursor/claude-opus-5-5` + `high` →
+   `claude-opus-5-5-high`). A model already written in bracket form
+   (`base[...]`) keeps Harbor's `[effort=X]` merge, since the CLI documents
+   brackets for parameterized models. A model with no suffixed variants
+   (`composer-2.5`) rejects effort at run time with the CLI's own "Cannot use
+   this model" error; there is no local allow-list. Verified 2026-12-14 with
+   cursor-agent 2026.12.10: the CLI rejects `[effort=X]` for these models and
+   lists effort as suffixed slugs.
 5. **Auth.** `CURSOR_API_KEY` (Harbor's only mechanism), required by
    `_ensure_auth`. `cursor-agent` also accepts `GROK_BUILD_API_KEY` since the
    rebrand, but Harbor's `CursorCli` checks only `CURSOR_API_KEY`. So, as it

@@ -11,7 +11,7 @@ Most first-run problems fall into a handful of buckets. Here's how to recognize 
 The sandbox needs Docker running. Start Docker Desktop (or your daemon) and re-run. If you'd rather not run containers locally, use a [cloud sandbox provider](/nasde-toolkit/guides/running-benchmarks/#cloud-sandbox-providers) with `--harbor-env daytona`.
 
 ### A Cursor trial fails right away, or `cursor-agent` is not found
-A rejected `cursor/<model>` slug or `[effort=X]` suffix comes from `cursor-agent` itself, not Nasde — Nasde does no local check, so read the agent log in the trial's `agent/` folder. Use the `cursor/` prefix with the base slug (`cursor/composer-2.5`) and set effort via `reasoning_effort`, never an effort-suffixed slug. If the **judge** reports `cursor-agent` not found, install the Cursor Agent CLI (not the `grok` CLI) or pass `--without-eval`.
+A rejected `cursor/<model>` slug or effort comes from `cursor-agent` itself, not Nasde — Nasde does no local check, so read the agent log in the trial's `agent/` folder. Use the `cursor/` prefix with the base slug (`cursor/composer-2.5`) and set effort via `reasoning_effort`; Nasde turns it into the suffixed slug `cursor-agent` expects (`claude-opus-5-5-high`). A model with no suffixed variants, such as `composer-2.5`, rejects any effort, so leave `reasoning_effort` unset for it. If the **judge** reports `cursor-agent` not found, install the Cursor Agent CLI (not the `grok` CLI) or pass `--without-eval`.
 
 ### Authentication errors / empty API key
 Nasde uses whatever you're already logged into. If a run fails with an auth or empty-key error:

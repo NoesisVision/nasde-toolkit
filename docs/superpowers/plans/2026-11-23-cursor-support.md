@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Code style (CLAUDE.md): type hints on public functions; **no comments in method bodies**; public functions first (alphabetical), then private helpers caller-before-callee; Rich console output only, no `print()`.
-- Agent type string: `"cursor"`. Variant model format: `cursor/<base-slug>` (e.g. `cursor/composer-2.5`). Effort via `reasoning_effort`, never via effort-suffixed slugs.
+- Agent type string: `"cursor"`. Variant model format: `cursor/<base-slug>` (e.g. `cursor/composer-2.5`). Effort via `reasoning_effort`; keep `model` as the base slug (nasde renders the suffixed `--model` slug at run time, see Task 10 Step 6 outcome).
 - Skills subdir: `cursor_skills/`. Instructions file: `AGENTS.md` → `/app/AGENTS.md`.
 - Naming: keep `cursor` in every identifier after the Grok Build rebrand. Prose: "the Cursor Agent CLI (part of Grok Build)". Never target the `grok` CLI or Harbor's `GrokBuild` (ADR-015 §10).
 - Auth env var: `CURSOR_API_KEY`. `GROK_BUILD_API_KEY` is an alias: copied into `CURSOR_API_KEY` only when `CURSOR_API_KEY` is unset.
@@ -1877,6 +1877,8 @@ Expected: `RULE LOADED`. On `RULE NOT LOADED`, switch to the prompt-prefix fallb
 - [ ] **Step 6: Bare-slug check — ASK USER FIRST**
 
 Same auth as Step 3 (`source scripts/export_oauth_token.sh && source scripts/export_cursor_api_key.sh`). In the e2e run with `cursor/claude-opus-5-5` (via `--model cursor/claude-opus-5-5 --effort high`), confirm `cursor-agent` accepts `claude-opus-5-5[effort=high]`. If rejected, stop and ask the user how to key pricing.
+
+**Outcome (2026-12-14):** with cursor-agent 2026.12.10 the bare slug `claude-opus-5-5` works, but `claude-opus-5-5[effort=high]` and `composer-2.5[effort=high]` are rejected ("Cannot use this model"); `cursor-agent models` lists effort as suffixed slugs (`claude-opus-5-5-low|medium|high`). Fix: `ConfigurableCursor._model_arg` renders `<slug>-<effort>`, keeping Harbor's `[effort=X]` only for bracket-form models. Pricing stays keyed on the base slug. `composer-2.5` has no suffixed variants and rejects effort at run time. The `model[effort=X]` wording in Task 8 is superseded (ADR-015 §4).
 
 - [ ] **Step 7: Native skill discovery — ASK USER FIRST (spends tokens)**
 

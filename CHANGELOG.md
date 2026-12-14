@@ -15,7 +15,9 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
   `agent = "cursor"` and a prefixed model
   (`model = "cursor/composer-2.5"`); instructions come from `AGENTS.md`,
   skills from `cursor_skills/` (native `~/.cursor/skills`), effort from
-  `reasoning_effort`. Auth is `CURSOR_API_KEY` or `GROK_BUILD_API_KEY`
+  `reasoning_effort` (keep `model` as the base slug; nasde passes
+  `cursor-agent` the suffixed slug it lists, e.g. `claude-opus-5-5-high`;
+  `composer-2.5` has no effort variants and rejects effort at run time). Auth is `CURSOR_API_KEY` or `GROK_BUILD_API_KEY`
   (`source scripts/export_cursor_api_key.sh`). `[evaluation] backend =
   "cursor"` (or `--eval-backend cursor`) runs the judge read-only via
   `cursor-agent -p --mode ask`. Cursor agent steps now reach Opik with

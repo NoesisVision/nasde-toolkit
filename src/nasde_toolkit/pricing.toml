@@ -69,7 +69,8 @@
 # Rate") of +$0.25/M on input, output and cached tokens for eligible
 # third-party models; it is plan-specific and NOT included —
 # add it via a project or ~/.nasde pricing.toml override (ADR-013). Keys use the
-# base slug; set effort with reasoning_effort, not Cursor's -low/-high slugs.
+# base slug; set effort with reasoning_effort (nasde passes cursor-agent the
+# -low/-high suffixed slug at run time, but prices it under the base slug).
 # A cursor/* model missing here falls back to Harbor's own estimate
 # (cost_source = "harbor:...").
 

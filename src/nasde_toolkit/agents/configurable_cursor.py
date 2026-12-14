@@ -3,13 +3,18 @@
 Harbor's built-in CursorCli handles installing ``cursor-agent``, command
 construction (``--yolo`` also auto-approves MCP servers), stream-json →
 trajectory conversion, MCP registration (``~/.cursor/mcp.json``), native skill
-injection (``config.agent.skills`` → ``~/.cursor/skills``), reasoning effort
-(``model[effort=X]``) and cost estimation (its ``pricing`` kwarg, then a built-in
-table, then LiteLLM). What CursorCli lacks:
+injection (``config.agent.skills`` → ``~/.cursor/skills``) and cost estimation
+(its ``pricing`` kwarg, then a built-in table, then LiteLLM). What CursorCli
+lacks or gets wrong:
 
 1. A mechanism to inject arbitrary files (e.g. AGENTS.md) into the sandbox
    before the agent starts — ``sandbox_files``, as for ConfigurableClaude.
-2. Per-step token/cost ``metrics``. CursorCli fills only ``final_metrics``, so
+2. Reasoning effort as ``cursor-agent`` accepts it. CursorCli renders
+   ``model[effort=X]``, which the CLI rejects for plain models; it lists effort
+   as suffixed slugs (``claude-opus-5-5-high``). This class renders
+   ``<slug>-<effort>`` and keeps Harbor's bracket form only for models already
+   written as ``base[...]``.
+3. Per-step token/cost ``metrics``. CursorCli fills only ``final_metrics``, so
    nasde's deferred Opik span patch (ADR-006) never emitted Cursor agent spans.
    ``cursor-agent`` reports usage per model call (``type: usage``,
    ``subtype: model_call``); this class attaches it to the matching step so
@@ -103,6 +108,14 @@ class ConfigurableCursor(CursorCli):
         await self._ensure_dns_resolution(environment)
         await self._upload_sandbox_files(environment)
         await super().setup(environment)
+
+    def _model_arg(self) -> str:
+        harbor_model_arg: str = super()._model_arg()
+        effort = self.options.reasoning_effort
+        model_slug: str = self._parse_model_name(self.model_name or "")[1]
+        if effort is None or "[" in model_slug:
+            return harbor_model_arg
+        return f"{model_slug}-{effort}"
 
     def _build_agent_step(
         self,

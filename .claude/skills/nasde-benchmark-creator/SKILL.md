@@ -361,7 +361,7 @@ variants/cursor-baseline/
       SKILL.md       # MUST start with --- YAML frontmatter (name + description)
 ```
 
-Auth is `CURSOR_API_KEY` (or `GROK_BUILD_API_KEY`); effort via `reasoning_effort` (`low`/`medium`/`high`/`xhigh`/`max`), never effort-suffixed slugs. Skills are registered natively like Codex/Gemini.
+Auth is `CURSOR_API_KEY` (or `GROK_BUILD_API_KEY`); effort via `reasoning_effort` (`low`/`medium`/`high`/`xhigh`/`max`) with `model` kept as the base slug; nasde renders the suffixed `--model` slug (`claude-opus-5-5-high`), and a model without suffixed variants (`composer-2.5`) rejects effort at run time. Skills are registered natively like Codex/Gemini.
 
 If no `harbor_config.json` exists, `nasde` auto-generates one from `variant.toml`. To customize (e.g., add MCP servers), create it explicitly:
 

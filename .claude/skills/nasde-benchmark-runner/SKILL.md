@@ -261,11 +261,11 @@ Cursor variants run the Cursor Agent CLI (`cursor-agent`, part of Grok Build) wi
 
 ```toml
 agent = "cursor"
-model = "cursor/composer-2.5"
+model = "cursor/claude-opus-5-5"
 reasoning_effort = "high"
 ```
 
-**Effort:** typical levels are `low`/`medium`/`high`/`xhigh`/`max` (not enforced by nasde); Harbor renders them as `model[effort=X]`. Never put the effort in the slug (`-high`).
+**Effort:** typical levels are `low`/`medium`/`high`/`xhigh`/`max` (not enforced by nasde). Keep `model` as the base slug; nasde passes `cursor-agent` the suffixed slug it lists (`claude-opus-5-5-high`), while pricing and grouping keep the base slug. Bracket-form models (`base[...]`) keep Harbor's `[effort=X]`. A model with no suffixed variants (`composer-2.5`) rejects effort at run time, so leave `reasoning_effort` unset for it.
 
 **Judge:** `[evaluation] backend = "cursor"` (or `--eval-backend cursor`) runs the judge read-only via `cursor-agent -p --mode ask`; `allowed_tools` is ignored with a warning and `max_turns` is ignored. **Do not mix judge backends within one job** — a Cursor judge and the Claude judge given the same model name share one `(evaluator_model, dimensions_fingerprint)` cluster and their evaluations get averaged, so never run `nasde eval --eval-backend cursor` on a job another backend already judged with the same model name (ADR-015).
 
@@ -549,7 +549,7 @@ Common causes:
 
 Common causes:
 - **`CURSOR_API_KEY` missing** — nasde stops before the run; export it, put it in `.env`, or `source <SKILL_SCRIPTS>/export_cursor_api_key.sh`
-- **Model rejected** — a bare slug fails Harbor's `provider/model` check (use `cursor/<slug>`); an unknown slug or a rejected `[effort=X]` suffix comes from `cursor-agent` itself, not nasde (there is no local preflight, as for Gemini) — check the agent log in `agent/`
+- **Model rejected** — a bare slug fails Harbor's `provider/model` check (use `cursor/<slug>`); an unknown slug or a rejected effort (e.g. any effort on `composer-2.5`, which has no suffixed variants) comes from `cursor-agent` itself, not nasde (there is no local preflight, as for Gemini) — check the agent log in `agent/`
 - **`cursor-agent` not found** (judge) — install the Cursor Agent CLI (not the `grok` CLI) or pass `--without-eval`
 - **`cost_usd` null** — the model slug has no `cursor/` prefix or is not in the catalog and has no Harbor estimate
 

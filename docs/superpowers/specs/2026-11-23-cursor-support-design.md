@@ -41,7 +41,7 @@ Cursor Agent CLI and Harbor:
   `metrics`), writes task MCP servers to `~/.cursor/mcp.json`, copies native
   skills (`config.agent.skills`) into `~/.cursor/skills` in `install()`, and
   folds `reasoning_effort` (`low|medium|high|xhigh|max`) into the model arg as
-  `model[effort=X]`. Requires `CURSOR_API_KEY` and a `provider/model` name.
+  `model[effort=X]` (overridden by nasde, see the Effort row below). Requires `CURSOR_API_KEY` and a `provider/model` name.
 - Harbor uploads injected skills before `agent.setup()`, so Cursor's
   `install()`-time skill copy has correct timing.
 - `--yolo` implies MCP auto-approval in `cursor-agent` (`force || approveMcps`).
@@ -92,7 +92,7 @@ Variant contract:
 | `variant.toml` | `agent = "cursor"`, `model = "cursor/<base-slug>"` (e.g. `cursor/composer-2.5`) |
 | Instructions | `AGENTS.md` → `/app/AGENTS.md` (existing collection, no new code). No rules support — Claude has none either. |
 | Skills | `cursor_skills/<name>/` → Harbor-native `config.agent.skills` → `~/.cursor/skills` (ADR-012 machinery). `[[skill]]` and `[nasde.plugin]` skills follow automatically. The Claude-style `sandbox_files` route was considered and rejected (ADR-015 §3). Known caveat: `[[skill]]`/plugin skills also land in `/app/.claude/skills` for every agent, so with Cursor's third-party setting on they can be listed twice; not filtered. |
-| Effort | `reasoning_effort` / `--effort`, passed straight through; Harbor validates. Use base slugs (`cursor/claude-opus-5-5`), not Cursor's effort-suffixed slugs (`-high`), so `config.json` `model_name` and the `reasoning_effort` stamp stay separate — same as Claude/Codex/Gemini. |
+| Effort | `reasoning_effort` / `--effort`, no local validation. Variants keep the base slug (`cursor/claude-opus-5-5`), so `config.json` `model_name`, pricing and the `reasoning_effort` stamp stay separate — same as Claude/Codex/Gemini. `ConfigurableCursor._model_arg` renders `--model <slug>-<effort>` (`claude-opus-5-5-high`); bracket-form models (`base[...]`) keep Harbor's `[effort=X]` merge; a model with no suffixed variants (`composer-2.5`) rejects effort at run time with the CLI's own error. Verified 2026-12-14 with cursor-agent 2026.12.10: the CLI rejects `[effort=X]` for these models and lists effort as suffixed slugs. |
 | MCP | Task-level `mcp_servers` work via Harbor (`~/.cursor/mcp.json` + `--yolo`). No Cursor equivalent of `claude_config.json` (unused in examples). |
 
 ### 2. Runner / CLI wiring

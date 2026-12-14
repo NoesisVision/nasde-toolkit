@@ -66,8 +66,8 @@ EVENTS = [
 ]
 
 
-def _agent(**kwargs: object) -> ConfigurableCursor:
-    return ConfigurableCursor(logs_dir=Path("/tmp/logs"), model_name=MODEL, **kwargs)
+def _agent(model_name: str = MODEL, **kwargs: object) -> ConfigurableCursor:
+    return ConfigurableCursor(logs_dir=Path("/tmp/logs"), model_name=model_name, **kwargs)
 
 
 def test_name_returns_configurable_cursor_cli() -> None:
@@ -81,6 +81,20 @@ def test_constructor_stores_sandbox_files() -> None:
 
 def test_constructor_defaults_to_empty_sandbox_files() -> None:
     assert _agent()._sandbox_files == {}
+
+
+def test_model_arg_without_effort_is_bare_slug() -> None:
+    assert _agent()._model_arg() == "composer-2.5"
+
+
+def test_model_arg_renders_effort_as_suffixed_slug() -> None:
+    agent = _agent(model_name="cursor/claude-opus-5-5", reasoning_effort="high")
+    assert agent._model_arg() == "claude-opus-5-5-high"
+
+
+def test_model_arg_keeps_harbor_bracket_form_for_parameterized_model() -> None:
+    agent = _agent(model_name="cursor/m[context=1m]", reasoning_effort="high")
+    assert agent._model_arg() == "m[context=1m,effort=high]"
 
 
 def test_setup_calls_dns_fix_then_upload_then_parent() -> None:

@@ -42,7 +42,7 @@ from __future__ import annotations
 
 import logging
 import shlex
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from harbor.agents.installed.cursor_cli import (
@@ -173,7 +173,7 @@ class ConfigurableCursor(CursorCli):
                 raise FileNotFoundError(
                     f"sandbox_files: source '{source_path}' (resolved to '{resolved}') does not exist"
                 )
-            parent_dir = str(Path(target_path).parent)
+            parent_dir = str(PurePosixPath(target_path).parent)
             await environment.exec(command=f"mkdir -p {shlex.quote(parent_dir)}")
             await environment.upload_file(source_path=resolved, target_path=target_path)
 

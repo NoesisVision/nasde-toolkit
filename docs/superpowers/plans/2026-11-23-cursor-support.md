@@ -1843,6 +1843,8 @@ source scripts/export_oauth_token.sh && source scripts/export_cursor_api_key.sh 
 
 Check: trial completes; `agent/trajectory.json` has per-step `metrics` with `cost_usd`; `assessment_summary.json` has `token_usage` (non-zero `cache_write_tokens` if any), `cost_usd`, `cost_source == "pricing.toml"`; Opik trace shows agent spans with tokens and cost (verify via the nasde-dev skill's Opik REST snippet). Harbor's `final_metrics.total_cost_usd` and nasde's `cost_usd` come from separate rate sources (ADR-015 §7); with no pricing override they should be close — report a large gap to the user, do not force them equal.
 
+**Outcome (2026-12-14):** with `cursor-agent` 2026.12.10 the trajectory had no per-step `metrics` and Opik showed no agent spans: the CLI emits no per-call `usage` events; only the final `result` event carries usage. Fix: when no per-call usage is found, `ConfigurableCursor` gives every agent step zero metrics and puts the run totals from `final_metrics` on the last agent step, so all agent steps reach Opik with a correct trace total (the per-step split is not real). Per-call events, if the CLI adds them, take precedence (ADR-015 §8).
+
 - [ ] **Step 4: E2E judge run — ASK USER FIRST**
 
 No auth script needed: the Cursor judge uses `CURSOR_API_KEY` if set, else the `cursor-agent login` session.

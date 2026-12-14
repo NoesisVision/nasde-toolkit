@@ -174,3 +174,52 @@ def test_usage_lands_on_last_assistant_step_of_a_shared_model_call() -> None:
     assert first.metrics is None
     assert second.metrics is not None
     assert second.metrics.prompt_tokens == 100 + 1_000 + 200
+
+
+EVENTS_WITHOUT_PER_CALL_USAGE = [event for event in EVENTS if event["type"] != "usage"]
+
+
+def test_without_per_call_usage_last_agent_step_carries_run_totals() -> None:
+    agent = _agent(pricing={"input": 0.5, "output": 2.5, "cache_read": 0.2})
+    trajectory = agent._convert_events_to_trajectory(EVENTS_WITHOUT_PER_CALL_USAGE)
+    final_metrics = trajectory.final_metrics
+    assert final_metrics is not None
+    assert final_metrics.total_cost_usd is not None
+    *earlier_steps, last_step = [s for s in trajectory.steps if s.source == "agent"]
+
+    assert last_step.metrics is not None
+    assert last_step.metrics.prompt_tokens == final_metrics.total_prompt_tokens == 110 + 3_000 + 200
+    assert last_step.metrics.completion_tokens == final_metrics.total_completion_tokens == 55
+    assert last_step.metrics.cached_tokens == final_metrics.total_cached_tokens == 3_000
+    assert last_step.metrics.cost_usd == pytest.approx(final_metrics.total_cost_usd)
+
+    assert earlier_steps
+    for step in earlier_steps:
+        assert step.metrics is not None
+        assert step.metrics.prompt_tokens == 0
+        assert step.metrics.completion_tokens == 0
+        assert step.metrics.cached_tokens == 0
+        assert step.metrics.cost_usd == 0.0
+
+
+def test_without_per_call_usage_or_known_cost_zero_steps_have_no_cost() -> None:
+    agent = _agent()
+    with patch.object(ConfigurableCursor, "_resolve_pricing_rates", return_value=None):
+        trajectory = agent._convert_events_to_trajectory(EVENTS_WITHOUT_PER_CALL_USAGE)
+    first, last = [s for s in trajectory.steps if s.source == "agent"]
+    assert first.metrics is not None
+    assert first.metrics.cost_usd is None
+    assert last.metrics is not None
+    assert last.metrics.prompt_tokens == 3_310
+    assert last.metrics.cost_usd is None
+
+
+def test_without_per_call_usage_user_steps_get_no_metrics() -> None:
+    trajectory = _agent()._convert_events_to_trajectory(EVENTS_WITHOUT_PER_CALL_USAGE)
+    assert all(s.metrics is None for s in trajectory.steps if s.source == "user")
+
+
+def test_without_any_usage_steps_are_left_without_metrics() -> None:
+    events = [{k: v for k, v in event.items() if k != "usage"} for event in EVENTS_WITHOUT_PER_CALL_USAGE]
+    trajectory = _agent()._convert_events_to_trajectory(events)
+    assert all(s.metrics is None for s in trajectory.steps)

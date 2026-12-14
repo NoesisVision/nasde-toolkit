@@ -16,9 +16,12 @@ lacks or gets wrong:
    written as ``base[...]``.
 3. Per-step token/cost ``metrics``. CursorCli fills only ``final_metrics``, so
    nasde's deferred Opik span patch (ADR-006) never emitted Cursor agent spans.
-   ``cursor-agent`` reports usage per model call (``type: usage``,
-   ``subtype: model_call``); this class attaches it to the matching step so
-   Opik gets per-step tokens and cost, as it does for Claude (ADR-015).
+   When the stream has per-call usage events (``type: usage``,
+   ``subtype: model_call``), this class attaches each to its matching step.
+   ``cursor-agent`` 2026.12.10 sends none (only the final ``result`` event
+   carries usage), so otherwise every agent step gets zero metrics and the last
+   one gets the run totals from ``final_metrics``: all agent steps reach Opik
+   and the trace total is correct, but the per-step split is not real (ADR-015).
 
 Usage in harbor_config.json::
 
@@ -139,6 +142,9 @@ class ConfigurableCursor(CursorCli):
 
     def _attach_step_metrics(self, trajectory: Trajectory, events: list[dict[str, Any]]) -> None:
         usage_by_step = _sum_model_call_usage_by_step(events, self._model_call_step_ids)
+        if not usage_by_step:
+            _attach_run_totals_to_last_agent_step(trajectory)
+            return
         resolved = self._resolve_pricing_rates()
         for step in trajectory.steps:
             usage = usage_by_step.get(step.step_id)
@@ -187,3 +193,23 @@ def _sum_model_call_usage_by_step(
         for key in _USAGE_KEYS:
             bucket[key] += int(usage.get(key) or 0)
     return totals
+
+
+def _attach_run_totals_to_last_agent_step(trajectory: Trajectory) -> None:
+    final_metrics = trajectory.final_metrics
+    if final_metrics is None or (
+        final_metrics.total_prompt_tokens is None and final_metrics.total_completion_tokens is None
+    ):
+        return
+    agent_steps = [step for step in trajectory.steps if step.source == "agent"]
+    if not agent_steps:
+        return
+    zero_cost = 0.0 if final_metrics.total_cost_usd is not None else None
+    for step in agent_steps[:-1]:
+        step.metrics = Metrics(prompt_tokens=0, completion_tokens=0, cached_tokens=0, cost_usd=zero_cost)
+    agent_steps[-1].metrics = Metrics(
+        prompt_tokens=final_metrics.total_prompt_tokens or 0,
+        completion_tokens=final_metrics.total_completion_tokens or 0,
+        cached_tokens=final_metrics.total_cached_tokens or 0,
+        cost_usd=final_metrics.total_cost_usd,
+    )

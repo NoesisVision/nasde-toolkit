@@ -56,7 +56,8 @@ Cursor Agent CLI and Harbor:
   (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`,
   `reasoningTokens`) — **no dollar cost**. It also emits per-model-call
   `{"type":"usage","subtype":"model_call","model_call_id":...}` events, which
-  Harbor currently drops.
+  Harbor currently drops. (2026-12-14: `cursor-agent` 2026.12.10 emits no such
+  events; see §5.)
 - Hidden flags `--allowed-tools` ("internal only") and `--system-prompt`
   ("Anysphere/OpenAI team only") exist; not used.
 - The old CLI docs (cursor.com/docs/cli/using) said the CLI "supports the same
@@ -207,6 +208,17 @@ built-in table, else LiteLLM); nasde never sets the kwarg. Assigning
 so Cursor agent steps appear in Opik with tokens and cost and roll up into
 the trace total — same path as Claude.
 
+Fallback when the stream has no per-call usage: every agent step gets zero
+metrics (`cost_usd = 0.0` when the run cost is known, else `None`) and the
+last agent step gets the run totals from `final_metrics`
+(`total_prompt_tokens`, `total_completion_tokens`, `total_cached_tokens`,
+`total_cost_usd`). All agent steps then appear in Opik and the trace total
+equals the run total, but the per-step split is not real (the whole run sits
+on the last agent step). If `final_metrics` has no token totals, steps are
+left without metrics. Per-call events, when present, take precedence.
+Verified 2026-12-14 with cursor-agent 2026.12.10: no per-call `usage` events
+are emitted; only the final `result` event carries usage.
+
 ### 6. Auth helper
 
 `scripts/export_cursor_api_key.sh` (+ `.ps1`), mirroring
@@ -262,7 +274,8 @@ Unit tests (no LLM calls), mirroring existing Gemini/Codex tests:
 
 - `ConfigurableCursor`: options accept `sandbox_files`; upload + DNS; per-step
   metrics attached from usage events; cost from rates; usage of a model call
-  with several assistant messages lands on the last one.
+  with several assistant messages lands on the last one; without per-call
+  usage, run totals land on the last agent step and the others are zero.
 - Runner: variant validation, import path, auth error (names both variables,
   `.env` and the script), `GROK_BUILD_API_KEY` copied into `CURSOR_API_KEY`
   only when the latter is unset, `cursor_skills` native routing, no `pricing` kwarg in the merged

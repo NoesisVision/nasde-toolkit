@@ -331,7 +331,7 @@ classDiagram
     note for ConfigurableClaude "Injects CLAUDE.md and .claude/skills/ via sandbox_files"
     note for ConfigurableCodex "Injects AGENTS.md via sandbox_files\nSkills go through Harbor's native skill injection"
     note for ConfigurableGemini "Injects GEMINI.md via sandbox_files\nSkills go through Harbor's native skill injection\nAuto-injects OAuth creds from ~/.gemini/oauth_creds.json"
-    note for ConfigurableCursor "Injects AGENTS.md via sandbox_files\nSkills go through Harbor's native skill injection\nAttaches per-step tokens and cost for Opik"
+    note for ConfigurableCursor "Injects AGENTS.md via sandbox_files\nSkills go through Harbor's native skill injection\nAttaches step metrics for Opik (run totals on the last agent step\nwhen cursor-agent sends no per-call usage)"
 ```
 
 Harbor natively handles auth, MCP servers, model selection, and timeout for all agents. `ConfigurableClaude`, `ConfigurableCodex`, `ConfigurableGemini` and `ConfigurableCursor` each add declarative file mapping from host to the sandbox via `sandbox_files` in `harbor_config.json`, plus a DNS resolution fix for cloud sandboxes. `ConfigurableGemini` additionally handles OAuth credential injection. The agent type is declared in the variant's `variant.toml` (`agent = "claude" | "codex" | "gemini" | "cursor"`), which selects the agent class.

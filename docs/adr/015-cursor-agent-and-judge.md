@@ -211,9 +211,18 @@ flags.
    If Opik should show nasde's cost, that belongs in one place for all agents.
 8. **Opik.** Harbor's Cursor trajectory has no per-step `metrics`, so nasde's
    deferred-span patch (ADR-006) never emitted Cursor agent spans.
-   `ConfigurableCursor` attaches per-step `metrics` (tokens + cost) from
-   `cursor-agent`'s per-call `usage` events, giving Cursor the same per-step
-   Opik spans and trace cost roll-up Claude has.
+   `ConfigurableCursor` attaches step `metrics` (tokens + cost) on one of two
+   paths. When the stream has per-call `usage` events (`subtype:
+   model_call`), each lands on its matching step, giving Cursor the same
+   per-step Opik spans Claude has. Otherwise every agent step gets zero
+   metrics and the last agent step gets the run totals from
+   `final_metrics`, so all agent steps appear in Opik and the trace total
+   equals the run total; the per-step split is then not real (the whole run
+   sits on the last agent step). If `final_metrics` has no token totals,
+   steps are left without metrics. Verified 2026-12-14 with `cursor-agent`
+   2026.12.10: no per-call `usage` events are emitted; only the final
+   `result` event carries usage. Per-call events, if the CLI adds them, take
+   precedence automatically.
 9. **Deliberately unchanged (reviewed, not done).**
    - *Model-name normalization.* `cursor/<slug>` is validated by Harbor only
      as `provider/model`. A bare slug (`composer-2.5`) fails in every trial,
@@ -263,7 +272,9 @@ flags.
 ## Consequences
 
 - Cursor trials get tokens, cost, Opik spans and native skills on par with
-  Claude.
+  Claude, except that Opik's per-step token/cost split is not real while
+  `cursor-agent` sends no per-call usage (the trace total is correct; see
+  Decision 8).
 - Judge differences from Claude are explicit: fixed read-only tool set, no
   turn cap, system prompt delivered as a rule file (a release gate checks
   that the rule loads; a prompt prefix replaces it if not), chats persisted

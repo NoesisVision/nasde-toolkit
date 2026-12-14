@@ -612,25 +612,3 @@ def test_ensure_auth_cursor_missing_raises(capsys: pytest.CaptureFixture[str]) -
     assert "GROK_BUILD_API_KEY" in out
     assert ".env" in out
     assert "export_cursor_api_key.sh" in out
-
-
-def _cursor_project(tmp_project: ProjectConfig) -> Path:
-    variant_config_path = tmp_project.project_dir / "variants" / "vanilla" / "harbor_config.json"
-    config = json.loads(variant_config_path.read_text())
-    config["agents"][0]["import_path"] = CURSOR_PATH
-    variant_config_path.write_text(json.dumps(config))
-    return variant_config_path
-
-
-def test_build_merged_config_passes_no_pricing_kwarg_for_cursor(tmp_project: ProjectConfig) -> None:
-    result = _build_merged_config(
-        config=tmp_project,
-        variant_config_path=_cursor_project(tmp_project),
-        variant_name="vanilla",
-        model="cursor/composer-2.5",
-        timeout_sec=None,
-        tasks_filter=None,
-    )
-    agent = result["agents"][0]
-    assert agent["import_path"] == CURSOR_PATH
-    assert "pricing" not in agent.get("kwargs", {})

@@ -33,6 +33,7 @@ Usage in harbor_config.json::
 from __future__ import annotations
 
 import logging
+import shlex
 from pathlib import Path
 from typing import Any
 
@@ -153,7 +154,7 @@ class ConfigurableCursor(CursorCli):
                     f"sandbox_files: source '{source_path}' (resolved to '{resolved}') does not exist"
                 )
             parent_dir = str(Path(target_path).parent)
-            await environment.exec(command=f"mkdir -p {parent_dir}")
+            await environment.exec(command=f"mkdir -p {shlex.quote(parent_dir)}")
             await environment.upload_file(source_path=resolved, target_path=target_path)
 
 

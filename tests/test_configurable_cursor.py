@@ -98,6 +98,15 @@ def test_setup_calls_dns_fix_then_upload_then_parent() -> None:
     assert env.upload_file.await_count == 1
 
 
+def test_upload_quotes_parent_dir_in_mkdir() -> None:
+    agent = _agent(sandbox_files={"/app/my dir; touch pwned/AGENTS.md": __file__})
+    env = AsyncMock()
+
+    asyncio.run(agent._upload_sandbox_files(env))
+
+    env.exec.assert_awaited_once_with(command="mkdir -p '/app/my dir; touch pwned'")
+
+
 def test_upload_raises_on_missing_source() -> None:
     agent = _agent(sandbox_files={"/app/AGENTS.md": "/nonexistent/path.md"})
     env = AsyncMock()

@@ -97,6 +97,16 @@ def test_model_arg_keeps_harbor_bracket_form_for_parameterized_model() -> None:
     assert agent._model_arg() == "m[context=1m,effort=high]"
 
 
+def test_model_arg_rejects_effort_when_bracket_model_already_sets_effort() -> None:
+    agent = _agent(model_name="cursor/m[effort=low]", reasoning_effort="high")
+    with pytest.raises(ValueError, match="already sets effort"):
+        agent._model_arg()
+
+
+def test_model_arg_passes_effort_through_for_model_without_effort_variants() -> None:
+    assert _agent(reasoning_effort="high")._model_arg() == "composer-2.5-high"
+
+
 def test_setup_calls_dns_fix_then_upload_then_parent() -> None:
     agent = _agent(sandbox_files={"/app/AGENTS.md": __file__})
     env = AsyncMock()
@@ -212,6 +222,24 @@ def test_without_per_call_usage_or_known_cost_zero_steps_have_no_cost() -> None:
     assert last.metrics is not None
     assert last.metrics.prompt_tokens == 3_310
     assert last.metrics.cost_usd is None
+
+
+def test_without_per_call_usage_single_agent_step_carries_run_totals() -> None:
+    events = [event for event in EVENTS_WITHOUT_PER_CALL_USAGE if event["type"] != "tool_call"]
+    trajectory = _agent()._convert_events_to_trajectory(events)
+    (only_step,) = [s for s in trajectory.steps if s.source == "agent"]
+    assert only_step.metrics is not None
+    assert only_step.metrics.prompt_tokens == 110 + 3_000 + 200
+    assert only_step.metrics.completion_tokens == 55
+
+
+def test_without_per_call_usage_and_no_agent_steps_assigns_nothing() -> None:
+    events = [event for event in EVENTS_WITHOUT_PER_CALL_USAGE if event["type"] not in ("assistant", "tool_call")]
+    trajectory = _agent()._convert_events_to_trajectory(events)
+    assert trajectory.final_metrics is not None
+    assert trajectory.final_metrics.total_prompt_tokens == 110 + 3_000 + 200
+    assert not [s for s in trajectory.steps if s.source == "agent"]
+    assert all(s.metrics is None for s in trajectory.steps)
 
 
 def test_without_per_call_usage_user_steps_get_no_metrics() -> None:

@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 from harbor.agents.installed.cursor_cli import (
+    _MODEL_BRACKET_RE,
     CursorAssistantMessage,
     CursorCli,
     CursorCliOptions,
@@ -116,7 +117,7 @@ class ConfigurableCursor(CursorCli):
         harbor_model_arg: str = super()._model_arg()
         effort = self.options.reasoning_effort
         model_slug: str = self._parse_model_name(self.model_name or "")[1]
-        if effort is None or "[" in model_slug:
+        if effort is None or _MODEL_BRACKET_RE.fullmatch(model_slug):
             return harbor_model_arg
         return f"{model_slug}-{effort}"
 

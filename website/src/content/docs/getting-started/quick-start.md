@@ -15,7 +15,8 @@ This page takes you from nothing installed to a scored benchmark built from **yo
   - Claude Code: `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`
   - OpenAI Codex: `CODEX_API_KEY` (API key) or `codex login` (ChatGPT subscription OAuth)
   - Gemini CLI: `GEMINI_API_KEY` (API key), `GOOGLE_API_KEY` (Vertex AI), or `gemini login` (Google account OAuth)
-- **Evaluator CLI** — the assessment evaluator spawns the `claude` CLI by default (or `codex` if `[evaluation] backend = "codex"`). That CLI must be installed and authenticated (OAuth subscription or API key — whichever you already use interactively)
+  - Cursor Agent CLI (part of Grok Build): `CURSOR_API_KEY` (or `GROK_BUILD_API_KEY`)
+- **Evaluator CLI** — the assessment evaluator spawns the `claude` CLI by default (or `codex` / `cursor-agent` if `[evaluation] backend = "codex"` / `"cursor"`). That CLI must be installed and authenticated (OAuth subscription or API key — whichever you already use interactively)
 
 See [Authentication & Opik](/nasde-toolkit/reference/authentication/) for how to set up each agent's credentials.
 
@@ -62,7 +63,7 @@ pip install --upgrade nasde-toolkit # if installed via pip
 
 `nasde` checks PyPI for newer releases on startup and prints a one-line notice on stderr when an upgrade is available (severity-tinted: patch / minor / major). Disable with `Nasde_NO_UPDATE_CHECK=1` or `CI=true`.
 
-After installation, only `nasde` appears on PATH. Harbor and Opik are bundled as core dependencies. The reviewer agent spawns your already-installed `claude` or `codex` CLI as a subprocess (not bundled), so it reuses whatever authentication you've set up interactively. Check the installed version with `nasde --version`.
+After installation, only `nasde` appears on PATH. Harbor and Opik are bundled as core dependencies. The reviewer agent spawns your already-installed `claude`, `codex` or `cursor-agent` CLI as a subprocess (not bundled), so it reuses whatever authentication you've set up interactively. Check the installed version with `nasde --version`.
 
 ## Install the authoring skills
 
@@ -73,7 +74,7 @@ nasde install-skills
 This copies the bundled `nasde-benchmark-*` skills into `~/.claude/skills/` so they're available in every Claude Code session. Use `--scope project` to install into the current project's `.claude/skills/` instead, or `--force` to overwrite after a `nasde` upgrade.
 
 :::note
-The authoring helpers are Claude Code skills. Codex and Gemini users can still run Nasde from the CLI — the skills just speed up *creating* benchmarks; they are not required to *run* them.
+The authoring helpers are Claude Code skills. Codex, Gemini and Cursor users can still run Nasde from the CLI — the skills just speed up *creating* benchmarks; they are not required to *run* them.
 :::
 
 ## Build your first benchmark from git history

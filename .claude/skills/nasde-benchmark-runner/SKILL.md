@@ -23,7 +23,7 @@ Before running any benchmark, set up authentication tokens for the agents you pl
 
 **Always ask the user before running, never assume.** Two questions:
 
-1. **Which agents will you run?** (Claude / Codex / Gemini, any combination)
+1. **Which agents will you run?** (Claude / Codex / Gemini / Cursor, any combination)
 2. **For each agent, OAuth (subscription) or API key (per-token billing)?** Default recommendation: OAuth where available — no per-token cost, no env vars to manage.
 
 Then detect their OS and pick the matching script row from the table below. On Windows, also ask whether they're in **PowerShell** or **WSL** (cmd.exe is not directly supported — see "Windows: cmd.exe" below).
@@ -40,7 +40,7 @@ Below, `<SKILL_SCRIPTS>` is shorthand for whichever absolute path applies. Resol
 
 ### Step 2 — Run the right script per agent × OS
 
-Priority order: **Claude → Codex → Gemini.** Claude is required even for non-Claude variants when `[evaluation] backend = "claude"` (default), because the assessment evaluator spawns `claude` CLI as a subprocess.
+Priority order: **Claude → Codex → Gemini → Cursor.** Claude is required even for non-Claude variants when `[evaluation] backend = "claude"` (default), because the assessment evaluator spawns `claude` CLI as a subprocess.
 
 #### Claude Code
 
@@ -77,6 +77,17 @@ The OAuth scripts only **validate** `~/.codex/auth.json` (or `%USERPROFILE%\.cod
 
 The OAuth scripts export `GEMINI_OAUTH_CREDS` (the raw JSON) — `ConfigurableGemini` reads that env var and injects credentials into the sandbox. API key always takes priority over OAuth.
 
+#### Cursor Agent CLI (part of Grok Build)
+
+| OS / shell | API key (no OAuth route) |
+|---|---|
+| macOS | `source <SKILL_SCRIPTS>/export_cursor_api_key.sh` (keeps `CURSOR_API_KEY`, copies `GROK_BUILD_API_KEY`, else reads Keychain entry "cursor-api-key") — or `export CURSOR_API_KEY=...` |
+| Linux | `source <SKILL_SCRIPTS>/export_cursor_api_key.sh` — or `export CURSOR_API_KEY=...` |
+| Windows PowerShell | `. <SKILL_SCRIPTS>\export_cursor_api_key.ps1` — or `$env:CURSOR_API_KEY = '...'` |
+| Windows WSL (Ubuntu) | `source <SKILL_SCRIPTS>/export_cursor_api_key.sh` — or `export CURSOR_API_KEY=...` |
+
+Create the key in the Grok Build dashboard (formerly the Cursor dashboard). A `.env` file with `CURSOR_API_KEY=...` in the benchmark project dir (or its parent) also works — `nasde run` reads it itself. `GROK_BUILD_API_KEY` is an alias that nasde copies into `CURSOR_API_KEY` when only it is set. A Grok API key (`XAI_API_KEY`) does **not** work: nasde targets `cursor-agent`, not the `grok` CLI or Harbor's `GrokBuild` agent.
+
 ### Combined setup for cross-agent runs
 
 Resolve `<SKILL_SCRIPTS>` first, then run all three.
@@ -87,6 +98,7 @@ SKILL_SCRIPTS=~/.claude/skills/nasde-benchmark-runner/scripts   # adjust if --sc
 source $SKILL_SCRIPTS/export_oauth_token.sh         # Claude (subscription)
 source $SKILL_SCRIPTS/export_codex_oauth_token.sh   # Codex (subscription) — or: export CODEX_API_KEY=...
 source $SKILL_SCRIPTS/export_gemini_oauth_token.sh  # Gemini (Google account) — or: export GEMINI_API_KEY=...
+source $SKILL_SCRIPTS/export_cursor_api_key.sh      # Cursor — or: export CURSOR_API_KEY=...
 ```
 
 **Windows PowerShell:**
@@ -95,6 +107,7 @@ $SkillScripts = "$env:USERPROFILE\.claude\skills\nasde-benchmark-runner\scripts"
 . "$SkillScripts\export_oauth_token.ps1"
 . "$SkillScripts\export_codex_oauth_token.ps1"
 . "$SkillScripts\export_gemini_oauth_token.ps1"
+. "$SkillScripts\export_cursor_api_key.ps1"
 ```
 
 ### Windows: cmd.exe
@@ -120,9 +133,9 @@ source $SKILL_SCRIPTS/export_codex_oauth_token.sh && source $SKILL_SCRIPTS/expor
   nasde run --variant codex-vanilla --tasks my-task -C path/to/benchmark
 ```
 
-Chain exactly the scripts the run needs: the agent's token (claude/codex/gemini) **and**
+Chain exactly the scripts the run needs: the agent's token (claude/codex/gemini/cursor) **and**
 the evaluator's token — the evaluator uses `[evaluation] backend` from `nasde.toml`, which
-defaults to `claude`, so a codex/gemini run with the default evaluator still needs
+defaults to `claude`, so a codex/gemini/cursor run with the default evaluator still needs
 `export_oauth_token.sh` too. In an interactive terminal session a one-time `source` in the
 same session is fine; the chaining rule matters for scripts, CI, and tool-driven runs.
 
@@ -240,17 +253,36 @@ agent = "gemini"
 model = "google/gemini-3-flash-preview"
 ```
 
-### Cross-agent comparison (Claude vs Codex vs Gemini)
+### Running Cursor variants
+
+Cursor variants run the Cursor Agent CLI (`cursor-agent`, part of Grok Build) with `agent = "cursor"`. They use `AGENTS.md` (injected into `/app/AGENTS.md`) and `cursor_skills/<name>/SKILL.md` (native `~/.cursor/skills`; `SKILL.md` must start with `---` YAML frontmatter) and need `CURSOR_API_KEY` (see the auth table above).
+
+**Model must use the `cursor/` prefix** (`cursor/composer-2.5`, `cursor/claude-opus-5-5`, `cursor/claude-sonnet-5-5` have bundled prices). Use the base slug and set effort separately.
+
+```toml
+agent = "cursor"
+model = "cursor/claude-opus-5-5"
+reasoning_effort = "high"
+```
+
+**Effort:** typical levels are `low`/`medium`/`high`/`xhigh`/`max` (not enforced by nasde). Keep `model` as the base slug; nasde passes `cursor-agent` the suffixed slug it lists (`claude-opus-5-5-high`), while pricing and grouping keep the base slug. Bracket-form models (`base[...]`) keep Harbor's `[effort=X]`. A model with no suffixed variants (`composer-2.5`) rejects effort at run time, so leave `reasoning_effort` unset for it.
+
+**Judge:** `[evaluation] backend = "cursor"` (or `--eval-backend cursor`) runs the judge read-only via `cursor-agent -p --mode ask`; `allowed_tools` is ignored with a warning and `max_turns` is ignored. `mcp_config` servers are approved with `cursor-agent mcp enable` and allowed with a temp-cwd `.cursor/cli.json` rule (`Mcp(<name>:*)`), so the judge can call their tools. **Do not mix judge backends within one job** — a Cursor judge and the Claude judge given the same model name share one `(evaluator_model, dimensions_fingerprint)` cluster and their evaluations get averaged, so never run `nasde eval --eval-backend cursor` on a job another backend already judged with the same model name (ADR-015).
+
+**Judge release-gate results (2026-12-14, cursor-agent 2026.12.10):** the `append_system_prompt` rule loads, and a workspace `.cursor/hooks.json` hook did not fire (inconclusive: the hook schema was not verified); details in ADR-015 §6.
+
+### Cross-agent comparison (Claude vs Codex vs Gemini vs Cursor)
 
 Set up all auth tokens first (see Authentication setup above), then run:
 
 ```bash
-source scripts/export_oauth_token.sh && export $(grep CODEX_API_KEY .env) && source scripts/export_gemini_oauth_token.sh
+source scripts/export_oauth_token.sh && export $(grep CODEX_API_KEY .env) && source scripts/export_gemini_oauth_token.sh && source scripts/export_cursor_api_key.sh
 
-# Run Claude, Codex, and Gemini variants — non-Claude MUST have --model override
+# Run Claude, Codex, Gemini, and Cursor variants — non-Claude MUST have --model override
 nasde run --variant claude-vanilla -C path/to/benchmark --with-opik &
 nasde run --variant codex-vanilla --model gpt-6.1-sol -C path/to/benchmark --with-opik &
 nasde run --variant gemini-vanilla --model google/gemini-3-flash-preview -C path/to/benchmark --with-opik &
+nasde run --variant cursor-vanilla --model cursor/composer-2.5 -C path/to/benchmark --with-opik &
 wait
 ```
 
@@ -285,6 +317,11 @@ When using `CLAUDE_CODE_OAUTH_TOKEN` (Claude subscription — no per-token cost)
 - **Google account OAuth** (`gemini login`): free tier via Gemini Code Assist license (1M token context). Run freely.
 - **API key** (`GEMINI_API_KEY`): billed per-token through Google AI Studio. Ask before running.
 - **Vertex AI** (`GOOGLE_API_KEY`): billed through Google Cloud. Ask before running.
+
+**Cursor variants:**
+- **API key** (`CURSOR_API_KEY`): billed per-token against the Cursor/Grok Build plan. Ask before running. Composer models draw from the plan's included pool first.
+- **Opik per-step cost:** the Cursor CLI emits only run totals, so earlier agent steps show zero tokens/cost in Opik and the last agent step carries the whole run. Read the trace total; individual steps are not meaningful (ADR-015 §8).
+- **Cost figures:** each trial's `cost_source` says where `cost_usd` came from — `pricing.toml` (catalog, the default), `harbor:<source>` (a `cursor/*` model missing from the catalog falls back to Harbor's own estimate), or `null`. The `nasde run` cost table marks Harbor-estimated costs with `*`; add the model to a `pricing.toml` for a catalog price. Bundled prices are list rates without the Teams/Enterprise Grok Build Token Rate (+$0.25/M on input, output and cached tokens) — Teams users add it via a `~/.nasde/pricing.toml` override, e.g. for `cursor/claude-opus-5-5`: `input_per_1m = 4.25`, `output_per_1m = 20.25`, `cached_input_per_1m = 0.45`, `cache_write_per_1m = 5.25`.
 
 Task estimated times are derived from `task.toml [agent] timeout_sec` (timeout_sec / 60 is a rough upper bound; agents typically finish faster). When `--tasks` filters are used, count only selected tasks.
 
@@ -511,6 +548,14 @@ Common causes:
 - **`Model name must be in the format provider/model_name`** — model must include `google/` prefix (e.g. `google/gemini-3-flash-preview`)
 - **Node.js errors** — Gemini CLI requires Node.js 22+. Check the Docker image includes nvm setup
 - **DNS resolution failures** — cloud sandboxes may not resolve `generativelanguage.googleapis.com`. ConfigurableGemini auto-fixes this, but custom configs may not
+
+### Cursor trial fails immediately (reward 0, 0/100)
+
+Common causes:
+- **`CURSOR_API_KEY` missing** — nasde stops before the run; export it, put it in `.env`, or `source <SKILL_SCRIPTS>/export_cursor_api_key.sh`
+- **Model rejected** — a bare slug fails Harbor's `provider/model` check (use `cursor/<slug>`); an unknown slug or a rejected effort (e.g. any effort on `composer-2.5`, which has no suffixed variants) comes from `cursor-agent` itself, not nasde (there is no local preflight, as for Gemini) — check the agent log in `agent/`
+- **`cursor-agent` not found** (judge) — install the Cursor Agent CLI (not the `grok` CLI) or pass `--without-eval`
+- **`cost_usd` null** — the model slug has no `cursor/` prefix or is not in the catalog and has no Harbor estimate
 
 ### Trial reward is 0 but code looks correct
 

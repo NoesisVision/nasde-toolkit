@@ -17,6 +17,8 @@ BUNDLED_AUTH_SCRIPTS = (
     "export_codex_oauth_token.ps1",
     "export_gemini_oauth_token.sh",
     "export_gemini_oauth_token.ps1",
+    "export_cursor_api_key.sh",
+    "export_cursor_api_key.ps1",
 )
 
 

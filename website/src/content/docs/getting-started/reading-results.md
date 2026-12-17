@@ -11,7 +11,7 @@ When you start a run, Nasde echoes the configuration so you know exactly what's 
 
 ![The nasde run startup banner showing agent, variant, model, attempts, and tracking configuration](../../../assets/benchmark/nasde-run-summary.png)
 
-As trials complete, progress streams in; at the end Nasde prints a **per-configuration summary table** — one row per `(agent, model, reasoning effort)` group. Read it like this:
+As trials complete, progress streams in; at the end Nasde prints a **per-configuration summary table** — one row per `(agent, model, reasoning effort)` group. Each row is labelled `<agent family>: <variant> / <model>` (for example `cursor: vanilla / claude-opus-5-5`), so the same model run through Claude Code and through Cursor shows up as two clearly different rows. Read it like this:
 
 - **Trials** — how many times that configuration ran (set by `--attempts` / `-n`). The sample size behind the mean.
 - **Score** — the normalized quality (0–1) as `mean ±std`. The `±std` is the spread *between attempts* (the agent writes different code each run). A single attempt shows `mean (n=1)` rather than a fake `±0.00`.
@@ -88,7 +88,7 @@ A trial usually has a single cluster. When it has several (you re-evaluated with
 Three things are **not** part of any key, so they get pooled. Worth knowing before you compare rows:
 
 - **The task.** The summary table averages a configuration over every task in the job. Two tasks of different difficulty in one job blend into one score; run them as separate jobs (`--tasks`) or read the per-trial files when you need a per-task number.
-- **The reviewer backend.** Only the reviewer's model name is stamped on an evaluation, not whether it ran through `claude` or `codex`. Keep one backend per model name.
+- **The reviewer backend.** Only the reviewer's model name is stamped on an evaluation, not whether it ran through `claude`, `codex` or `cursor`. Keep one backend per model name.
 - **The job run.** Clusters belong to the trial directory. Re-running `nasde eval` on a job adds passes to the existing cluster when the reviewer model and rubric are unchanged, so `n` grows rather than starting over.
 
 Cost and pricing have their own page: [Token & Cost](/nasde-toolkit/concepts/token-cost/). To check the reviewer's scores against a human's, see [Calibrating the Rubric](/nasde-toolkit/concepts/calibration/).

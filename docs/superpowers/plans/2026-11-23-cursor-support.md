@@ -15,7 +15,7 @@
 ## Global Constraints
 
 - Code style (CLAUDE.md): type hints on public functions; **no comments in method bodies**; public functions first (alphabetical), then private helpers caller-before-callee; Rich console output only, no `print()`.
-- Agent type string: `"cursor"`. Variant model format: `cursor/<base-slug>` (e.g. `cursor/composer-2.5`). Effort via `reasoning_effort`, never via effort-suffixed slugs.
+- Agent type string: `"cursor"`. Variant model format: `cursor/<base-slug>` (e.g. `cursor/composer-2.5`). Effort via `reasoning_effort`; keep `model` as the base slug (nasde renders the suffixed `--model` slug at run time, see Task 10 Step 6 outcome).
 - Skills subdir: `cursor_skills/`. Instructions file: `AGENTS.md` → `/app/AGENTS.md`.
 - Naming: keep `cursor` in every identifier after the Grok Build rebrand. Prose: "the Cursor Agent CLI (part of Grok Build)". Never target the `grok` CLI or Harbor's `GrokBuild` (ADR-015 §10).
 - Auth env var: `CURSOR_API_KEY`. `GROK_BUILD_API_KEY` is an alias: copied into `CURSOR_API_KEY` only when `CURSOR_API_KEY` is unset.
@@ -1843,6 +1843,8 @@ source scripts/export_oauth_token.sh && source scripts/export_cursor_api_key.sh 
 
 Check: trial completes; `agent/trajectory.json` has per-step `metrics` with `cost_usd`; `assessment_summary.json` has `token_usage` (non-zero `cache_write_tokens` if any), `cost_usd`, `cost_source == "pricing.toml"`; Opik trace shows agent spans with tokens and cost (verify via the nasde-dev skill's Opik REST snippet). Harbor's `final_metrics.total_cost_usd` and nasde's `cost_usd` come from separate rate sources (ADR-015 §7); with no pricing override they should be close — report a large gap to the user, do not force them equal.
 
+**Outcome (2026-12-14):** with `cursor-agent` 2026.12.10 the trajectory had no per-step `metrics` and Opik showed no agent spans: the CLI emits no per-call `usage` events; only the final `result` event carries usage. Fix: when no per-call usage is found, `ConfigurableCursor` gives every agent step zero metrics and puts the run totals from `final_metrics` on the last agent step, so all agent steps reach Opik with a correct trace total (the per-step split is not real). Per-call events, if the CLI adds them, take precedence (ADR-015 §8).
+
 - [ ] **Step 4: E2E judge run — ASK USER FIRST**
 
 No auth script needed: the Cursor judge uses `CURSOR_API_KEY` if set, else the `cursor-agent login` session.
@@ -1877,6 +1879,8 @@ Expected: `RULE LOADED`. On `RULE NOT LOADED`, switch to the prompt-prefix fallb
 - [ ] **Step 6: Bare-slug check — ASK USER FIRST**
 
 Same auth as Step 3 (`source scripts/export_oauth_token.sh && source scripts/export_cursor_api_key.sh`). In the e2e run with `cursor/claude-opus-5-5` (via `--model cursor/claude-opus-5-5 --effort high`), confirm `cursor-agent` accepts `claude-opus-5-5[effort=high]`. If rejected, stop and ask the user how to key pricing.
+
+**Outcome (2026-12-14):** with cursor-agent 2026.12.10 the bare slug `claude-opus-5-5` works, but `claude-opus-5-5[effort=high]` and `composer-2.5[effort=high]` are rejected ("Cannot use this model"); `cursor-agent models` lists effort as suffixed slugs (`claude-opus-5-5-low|medium|high`). Fix: `ConfigurableCursor._model_arg` renders `<slug>-<effort>`, keeping Harbor's `[effort=X]` only for bracket-form models. Pricing stays keyed on the base slug. `composer-2.5` has no suffixed variants and rejects effort at run time. The `model[effort=X]` wording in Task 8 is superseded (ADR-015 §4).
 
 - [ ] **Step 7: Native skill discovery — ASK USER FIRST (spends tokens)**
 

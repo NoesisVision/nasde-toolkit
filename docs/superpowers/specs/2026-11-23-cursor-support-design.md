@@ -41,7 +41,7 @@ Cursor Agent CLI and Harbor:
   `metrics`), writes task MCP servers to `~/.cursor/mcp.json`, copies native
   skills (`config.agent.skills`) into `~/.cursor/skills` in `install()`, and
   folds `reasoning_effort` (`low|medium|high|xhigh|max`) into the model arg as
-  `model[effort=X]`. Requires `CURSOR_API_KEY` and a `provider/model` name.
+  `model[effort=X]` (overridden by nasde, see the Effort row below). Requires `CURSOR_API_KEY` and a `provider/model` name.
 - Harbor uploads injected skills before `agent.setup()`, so Cursor's
   `install()`-time skill copy has correct timing.
 - `--yolo` implies MCP auto-approval in `cursor-agent` (`force || approveMcps`).
@@ -52,11 +52,14 @@ Cursor Agent CLI and Harbor:
   `.agents/skills` and home `~/.cursor/skills`, `~/.agents/skills` always;
   `.claude/skills`, `.codex/skills` (project and home) only with third-party
   extensibility on. Skills are de-duplicated by real file path, not by name.
+  On 2026.12.14 the workspace `.claude/skills` loads by default (observed
+  2026-12-16, ADR-015 §3).
 - `cursor-agent`'s stream-json `result.usage` carries tokens only
   (`inputTokens`, `outputTokens`, `cacheReadTokens`, `cacheWriteTokens`,
   `reasoningTokens`) — **no dollar cost**. It also emits per-model-call
   `{"type":"usage","subtype":"model_call","model_call_id":...}` events, which
-  Harbor currently drops.
+  Harbor currently drops. (2026-12-14: `cursor-agent` 2026.12.10 emits no such
+  events; see §5.)
 - Hidden flags `--allowed-tools` ("internal only") and `--system-prompt`
   ("Anysphere/OpenAI team only") exist; not used.
 - The old CLI docs (cursor.com/docs/cli/using) said the CLI "supports the same
@@ -91,8 +94,8 @@ Variant contract:
 |---|---|
 | `variant.toml` | `agent = "cursor"`, `model = "cursor/<base-slug>"` (e.g. `cursor/composer-2.5`) |
 | Instructions | `AGENTS.md` → `/app/AGENTS.md` (existing collection, no new code). No rules support — Claude has none either. |
-| Skills | `cursor_skills/<name>/` → Harbor-native `config.agent.skills` → `~/.cursor/skills` (ADR-012 machinery). `[[skill]]` and `[nasde.plugin]` skills follow automatically. The Claude-style `sandbox_files` route was considered and rejected (ADR-015 §3). Known caveat: `[[skill]]`/plugin skills also land in `/app/.claude/skills` for every agent, so with Cursor's third-party setting on they can be listed twice; not filtered. |
-| Effort | `reasoning_effort` / `--effort`, passed straight through; Harbor validates. Use base slugs (`cursor/claude-opus-5-5`), not Cursor's effort-suffixed slugs (`-high`), so `config.json` `model_name` and the `reasoning_effort` stamp stay separate — same as Claude/Codex/Gemini. |
+| Skills | `cursor_skills/<name>/` → Harbor-native `config.agent.skills` → `~/.cursor/skills` (ADR-012 machinery). `[[skill]]` and `[nasde.plugin]` skills follow automatically. The Claude-style `sandbox_files` route was considered and rejected (ADR-015 §3). `[[skill]]`/plugin skills also land in `/app/.claude/skills` for Claude/Codex/Gemini agents, but not for Cursor: `cursor-agent` 2026.12.14 reads that dir by default and listed such a skill twice (ADR-015 §3). |
+| Effort | `reasoning_effort` / `--effort`, no local validation. Variants keep the base slug (`cursor/claude-opus-5-5`), so `config.json` `model_name`, pricing and the `reasoning_effort` stamp stay separate — same as Claude/Codex/Gemini. `ConfigurableCursor._model_arg` renders `--model <slug>-<effort>` (`claude-opus-5-5-high`); bracket-form models (`base[...]`) keep Harbor's `[effort=X]` merge; a model with no suffixed variants (`composer-2.5`) rejects effort at run time with the CLI's own error. Verified 2026-12-14 with cursor-agent 2026.12.10: the CLI rejects `[effort=X]` for these models and lists effort as suffixed slugs. |
 | MCP | Task-level `mcp_servers` work via Harbor (`~/.cursor/mcp.json` + `--yolo`). No Cursor equivalent of `claude_config.json` (unused in examples). |
 
 ### 2. Runner / CLI wiring
@@ -127,7 +130,7 @@ item 7).
 | `allowed_tools` (default Read/Glob/Grep) | Always `--mode ask` (read-only). If `allowed_tools` is set: yellow warning, ignored. |
 | `max_turns` | Ignored silently (always set via default 60); documented. |
 | `skills_dir` | Temp cwd `.cursor/skills/` + `--add-dir <workspace>` (same as Claude's temp-dir trick). |
-| `mcp_config` | Copied to temp cwd `.cursor/mcp.json` + `--approve-mcps` + `--add-dir <workspace>`. |
+| `mcp_config` | Copied to temp cwd `.cursor/mcp.json`, each server approved with `cursor-agent mcp enable <name>` in that cwd (never `--approve-mcps`, ADR-015 §6) and its tool calls allowed by a temp-cwd `.cursor/cli.json` (`permissions.allow = ["Mcp(<name>:*)"]`, `deny: []`) + `--add-dir <workspace>`. |
 | `append_system_prompt` | Always-apply rule `.cursor/rules/nasde-judge.mdc` in temp cwd. Release gate: an e2e marker check that `-p --mode ask` loads it (E2E item 3); if it fails, switch to a prompt prefix. Hooks rejected (ADR-015 §6). |
 | trial dir (`include_trajectory` / diff) | `--add-dir <trial_dir>` |
 | `--no-session-persistence` | No equivalent; Cursor keeps the chat locally. Accepted. |
@@ -207,6 +210,17 @@ built-in table, else LiteLLM); nasde never sets the kwarg. Assigning
 so Cursor agent steps appear in Opik with tokens and cost and roll up into
 the trace total — same path as Claude.
 
+Fallback when the stream has no per-call usage: every agent step gets zero
+metrics (`cost_usd = 0.0` when the run cost is known, else `None`) and the
+last agent step gets the run totals from `final_metrics`
+(`total_prompt_tokens`, `total_completion_tokens`, `total_cached_tokens`,
+`total_cost_usd`). All agent steps then appear in Opik and the trace total
+equals the run total, but the per-step split is not real (the whole run sits
+on the last agent step). If `final_metrics` has no token totals, steps are
+left without metrics. Per-call events, when present, take precedence.
+Verified 2026-12-14 with cursor-agent 2026.12.10: no per-call `usage` events
+are emitted; only the final `result` event carries usage.
+
 ### 6. Auth helper
 
 `scripts/export_cursor_api_key.sh` (+ `.ps1`), mirroring
@@ -262,7 +276,8 @@ Unit tests (no LLM calls), mirroring existing Gemini/Codex tests:
 
 - `ConfigurableCursor`: options accept `sandbox_files`; upload + DNS; per-step
   metrics attached from usage events; cost from rates; usage of a model call
-  with several assistant messages lands on the last one.
+  with several assistant messages lands on the last one; without per-call
+  usage, run totals land on the last agent step and the others are zero.
 - Runner: variant validation, import path, auth error (names both variables,
   `.env` and the script), `GROK_BUILD_API_KEY` copied into `CURSOR_API_KEY`
   only when the latter is unset, `cursor_skills` native routing, no `pricing` kwarg in the merged
@@ -295,6 +310,7 @@ E2E (each run individually authorized — spends tokens):
    `append_system_prompt` that asks for a marker at the start of the reply,
    and confirm the reply starts with it. If not, switch
    `append_system_prompt` to a prompt prefix.
+   Done 2026-12-14 (rule loads); results in ADR-015 §6.
 4. Verify `cursor-agent` accepts a bare base slug (`claude-opus-5-5` with and
    without `[effort=...]`); if not, revisit pricing keys with the user. Same
    auth as item 1.
@@ -302,15 +318,18 @@ E2E (each run individually authorized — spends tokens):
    throwaway variant with a `cursor_skills/` skill; confirm
    in headless `--yolo --print` mode that the agent reads it from
    `~/.cursor/skills/`. ADR-012 exists because a cwd route silently failed.
+   Done 2026-12-14 (skill discovered); results in ADR-015 §6.
 6. Judge hooks: plant a `.cursor/hooks.json` that touches a sentinel file in a
    workspace; run the Cursor judge once with cwd = workspace and once with a
    context option (`--add-dir` workspace). Record whether the hook fires in
    each case in ADR-015 §6 and the runner skill. Either result ships.
+   Done 2026-12-14 (inconclusive); results in ADR-015 §6.
 7. CLI name (no tokens): after `curl https://cursor.com/install -fsS | bash`,
    `cursor-agent --version` works and `cursor-agent --help` still lists
    `--trust`, `--mode`, `--add-dir` and `--approve-mcps`. If `cursor-agent`
    is gone, stop: switch the judge to `agent` and check whether Harbor's
    `CursorCli` has followed (ADR-015 §6).
+   Done 2026-12-14 (name and flags present); results in ADR-015 §6.
 
 Items 3–7 are release gates, run before release, not before merge.
 

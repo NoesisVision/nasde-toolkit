@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from textwrap import dedent
 from unittest.mock import AsyncMock, patch
@@ -148,6 +149,23 @@ def test_eval_command_forwards_evaluation_config(mock_evaluate_job: AsyncMock, t
     assert mock_evaluate_job.await_count == 1
     eval_config = mock_evaluate_job.call_args.kwargs["eval_config"]
     assert eval_config.include_trajectory is True
+
+
+@patch("nasde_toolkit.evaluator.evaluate_job", new_callable=AsyncMock)
+def test_eval_command_loads_project_env_file(
+    mock_evaluate_job: AsyncMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CURSOR_API_KEY", "")
+    monkeypatch.delenv("CURSOR_API_KEY")
+    (tmp_path / "nasde.toml").write_text('[project]\nname = "test"\n[defaults]\nvariant = "vanilla"\n')
+    (tmp_path / ".env").write_text("CURSOR_API_KEY=from-dotenv\n")
+    job_dir = tmp_path / "jobs" / "job1"
+    job_dir.mkdir(parents=True)
+
+    result = runner.invoke(app, ["eval", str(job_dir), "-C", str(tmp_path)])
+
+    assert result.exit_code == 0, result.output
+    assert os.environ["CURSOR_API_KEY"] == "from-dotenv"
 
 
 @patch("nasde_toolkit.evaluator.evaluate_job", new_callable=AsyncMock)

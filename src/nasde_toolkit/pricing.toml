@@ -58,6 +58,21 @@
 # pricing pages (every pre-existing rate unchanged; Claude Fable 5.2, GPT-6.2
 # Astra / Sol, GPT-6.1 Terra and GPT-5.4 nano added) — CONFIRM before
 # publishing any cost figures.
+#
+# Cursor (cursor/*) entries are the published list rates for models run
+# through the Cursor Agent CLI, cursor-agent (ADR-015). Cursor is now Grok
+# Build; the rates live at docs.grok.com/build. Included models (Composer)
+# draw from the plan's weekly pool first; these are the rates beyond it.
+# Third-party models bill at the listed API rates, whose cache write is 1.25x
+# input — NOT the 2x 1-hour rate of the direct claude-* entries above. Teams /
+# Enterprise plans add a "Grok Build Token Rate" (formerly "Cursor Token
+# Rate") of +$0.25/M on input, output and cached tokens for eligible
+# third-party models; it is plan-specific and NOT included —
+# add it via a project or ~/.nasde pricing.toml override (ADR-013). Keys use the
+# base slug; set effort with reasoning_effort (nasde passes cursor-agent the
+# -low/-high suffixed slug at run time, but prices it under the base slug).
+# A cursor/* model missing here falls back to Harbor's own estimate
+# (cost_source = "harbor:...").
 
 [models."gpt-6.2-astra"]
 input_per_1m = 8.0
@@ -285,3 +300,26 @@ cached_input_per_1m = 0.10
 cache_write_per_1m = 2.0
 as_of = "2026-11-27"
 source = "https://platform.claude.com/docs/en/about-claude/pricing"
+
+[models."cursor/composer-2.5"]
+input_per_1m = 0.5
+output_per_1m = 2.5
+cached_input_per_1m = 0.2
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing"
+
+[models."cursor/claude-opus-5-5"]
+input_per_1m = 4.0
+output_per_1m = 20.0
+cached_input_per_1m = 0.20
+cache_write_per_1m = 5.0
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing"
+
+[models."cursor/claude-sonnet-5-5"]
+input_per_1m = 2.0
+output_per_1m = 10.0
+cached_input_per_1m = 0.10
+cache_write_per_1m = 2.5
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing"

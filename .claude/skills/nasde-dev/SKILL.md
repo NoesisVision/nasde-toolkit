@@ -5,7 +5,7 @@ description: |
   - Making changes to nasde-toolkit source code (CLI, runner, evaluator, config, agents)
   - Refactoring or adding features to the toolkit
   - Fixing bugs in the evaluation pipeline
-  - Updating dependencies or integration points (Harbor, Opik, `claude` / `codex` CLI subprocess backends)
+  - Updating dependencies or integration points (Harbor, Opik, `claude` / `codex` / `cursor-agent` CLI subprocess backends)
   This skill defines the verification protocol that must be followed after any significant change.
 ---
 
@@ -123,11 +123,13 @@ call in a single command. Never ask the user to authenticate — do it yourself.
 
 Which auth each task needs (check before running, don't ask):
 - **Agent** claude → `scripts/export_oauth_token.sh` (`CLAUDE_CODE_OAUTH_TOKEN`);
-  codex → `scripts/export_codex_oauth_token.sh`; gemini → `scripts/export_gemini_oauth_token.sh`.
+  codex → `scripts/export_codex_oauth_token.sh`; gemini → `scripts/export_gemini_oauth_token.sh`;
+  cursor → `CURSOR_API_KEY` or `GROK_BUILD_API_KEY` (`scripts/export_cursor_api_key.sh`).
 - **Evaluator** (every run without `--without-eval`, and `nasde eval`) uses the
   `[evaluation] backend` from `nasde.toml` — **default `claude` → needs Claude OAuth
-  even when the agent is codex/gemini.** So a codex-agent run with the default
+  even when the agent is codex/gemini/cursor.** So a codex-agent run with the default
   evaluator needs BOTH Codex OAuth (agent) and Claude OAuth (eval).
+- A `cursor` evaluator (`backend = "cursor"`) needs the `cursor-agent` CLI (not `grok`) plus a login session or `CURSOR_API_KEY`.
 - `--with-opik` → Opik config (see step 4 / `.env`).
 
 ```bash

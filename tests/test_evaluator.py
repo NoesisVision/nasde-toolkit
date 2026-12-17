@@ -28,6 +28,7 @@ from nasde_toolkit.evaluator import (
     _materialize_agent_diff,
     _next_eval_index,
     _parse_evaluation_response,
+    _resolve_artifacts_dir,
     _resolve_trajectory_path,
     _run_precheck,
     _write_assessment_summary,
@@ -855,3 +856,65 @@ def test_prompt_procedure_is_workspace_first_without_diff() -> None:
     )
     assert "1. Use `Glob` to discover all output files in the workspace." in prompt
     assert "Start from the agent diff" not in prompt
+
+
+CONTEXT_OPTIONS = [{"skills_dir": "s"}, {"mcp_config": "m.json"}, {"append_system_prompt": "Be strict."}]
+
+
+@pytest.mark.parametrize("options", CONTEXT_OPTIONS)
+def test_resolve_artifacts_dir_absolute_for_cursor_context_dir(tmp_path: Path, options: dict[str, str]) -> None:
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend="cursor", **options)) == str(tmp_path)
+
+
+@pytest.mark.parametrize("options", CONTEXT_OPTIONS)
+def test_resolve_artifacts_dir_makes_relative_workspace_absolute_for_cursor_context_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: dict[str, str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    artifacts_dir = _resolve_artifacts_dir(Path("workspace"), EvaluationConfig(backend="cursor", **options))
+    assert artifacts_dir == str(tmp_path / "workspace")
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex", "cursor"])
+def test_resolve_artifacts_dir_unchanged_without_context_dir(tmp_path: Path, backend: str) -> None:
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend=backend)) is None
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend=backend, skills_dir="s")) == str(tmp_path)
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex"])
+@pytest.mark.parametrize("options", [{}, *CONTEXT_OPTIONS])
+def test_resolve_artifacts_dir_unchanged_for_other_backends(
+    tmp_path: Path, backend: str, options: dict[str, str]
+) -> None:
+    expected = str(tmp_path) if "skills_dir" in options else None
+    assert _resolve_artifacts_dir(tmp_path, EvaluationConfig(backend=backend, **options)) == expected
+
+
+@pytest.mark.parametrize("options", CONTEXT_OPTIONS)
+def test_resolve_trajectory_path_absolute_for_cursor_context_dir(tmp_path: Path, options: dict[str, str]) -> None:
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_text("{}")
+    eval_config = EvaluationConfig(backend="cursor", include_trajectory=True, **options)
+    assert _resolve_trajectory_path(tmp_path, eval_config) == str((tmp_path / "agent" / "trajectory.json").resolve())
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex", "cursor"])
+@pytest.mark.parametrize("options", [{}, *CONTEXT_OPTIONS])
+def test_resolve_trajectory_path_relative_otherwise(tmp_path: Path, backend: str, options: dict[str, str]) -> None:
+    if backend == "cursor" and options:
+        pytest.skip("covered by the absolute-path test")
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_text("{}")
+    eval_config = EvaluationConfig(backend=backend, include_trajectory=True, **options)
+    assert _resolve_trajectory_path(tmp_path, eval_config) == "../../agent/trajectory.json"
+
+
+@pytest.mark.parametrize("options", CONTEXT_OPTIONS)
+def test_resolve_trajectory_path_gates_hold_for_cursor_context_dir(tmp_path: Path, options: dict[str, str]) -> None:
+    assert (
+        _resolve_trajectory_path(tmp_path, EvaluationConfig(backend="cursor", include_trajectory=True, **options))
+        is None
+    )
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "trajectory.json").write_text("{}")
+    assert _resolve_trajectory_path(tmp_path, EvaluationConfig(backend="cursor", **options)) is None

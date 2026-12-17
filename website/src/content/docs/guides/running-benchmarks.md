@@ -67,12 +67,13 @@ The single most important knob: the system instructions you inject into the agen
 - Claude Code → `CLAUDE.md` → `/app/CLAUDE.md`
 - Codex → `AGENTS.md` → `/app/AGENTS.md`
 - Gemini CLI → `GEMINI.md` → `/app/GEMINI.md`
+- Cursor Agent CLI (part of Grok Build) → `AGENTS.md` → `/app/AGENTS.md`
 
 This is how you test "baseline vs. with my custom prompt" — two variants, same task, different instruction file.
 
 ### Skills
 
-Give the agent Claude Code skills two ways: drop them under `variants/<v>/skills/<name>/` (copied in whole, including `references/`), or reference a skill from its source path with a `[[skill]]` entry in `variant.toml` (no copy — staged from the source at an optional git `ref`). Codex and Gemini skills live under `agents_skills/` and `gemini_skills/`. See [Plugins & Skills](/nasde-toolkit/guides/plugins-and-skills/) for the full workflow.
+Give the agent Claude Code skills two ways: drop them under `variants/<v>/skills/<name>/` (copied in whole, including `references/`), or reference a skill from its source path with a `[[skill]]` entry in `variant.toml` (no copy — staged from the source at an optional git `ref`). Codex, Gemini and Cursor skills live under `agents_skills/`, `gemini_skills/` and `cursor_skills/`. See [Plugins & Skills](/nasde-toolkit/guides/plugins-and-skills/) for the full workflow.
 
 ### MCP servers
 
@@ -92,15 +93,15 @@ The reviewer agent (assessment evaluator) is the mirror image of the agent under
 
 ### Backend and model
 
-By default, nasde uses the Claude Code CLI for assessment evaluation. You can switch to Codex:
+By default, nasde uses the Claude Code CLI for assessment evaluation. You can switch to Codex or Cursor:
 
 ```toml
 [evaluation]
-backend = "codex"      # "claude" (default) | "codex"
+backend = "codex"      # "claude" (default) | "codex" | "cursor"
 model = "gpt-6.1-sol"
 ```
 
-Both backends use your existing CLI authentication (subscription OAuth or API key) — no additional setup. The evaluator spawns the CLI as a subprocess, so you get the same billing treatment as interactive use. See [`examples/nasde-dev-skill/nasde.codex.toml`](https://github.com/NoesisVision/nasde-toolkit/blob/main/examples/nasde-dev-skill/nasde.codex.toml) for a ready-to-use Codex configuration.
+All backends use your existing CLI authentication (subscription OAuth or API key) — no additional setup. The `cursor` backend runs `cursor-agent -p --mode ask` (read-only; `max_turns` and `allowed_tools` are ignored) and uses `CURSOR_API_KEY` or your `cursor-agent login` session. **Don't mix judge backends within one job:** a Cursor judge and the Claude judge given the same model name are averaged together. The evaluator spawns the CLI as a subprocess, so you get the same billing treatment as interactive use. See [`examples/nasde-dev-skill/nasde.codex.toml`](https://github.com/NoesisVision/nasde-toolkit/blob/main/examples/nasde-dev-skill/nasde.codex.toml) for a ready-to-use Codex configuration.
 
 ### Skills
 
@@ -138,11 +139,13 @@ allowed_tools = ["Read", "Glob", "Grep", "mcp__code-analysis__analyze"]
 
 MCP tool names follow the `mcp__<server>__<tool>` convention. If you override `allowed_tools`, you must include the MCP tools explicitly.
 
+With `backend = "cursor"`, `allowed_tools` is ignored. Nasde approves each server in `mcp_config` with `cursor-agent mcp enable <name>` and allows its tools with a `.cursor/cli.json` rule (`Mcp(<name>:*)`), both in a temp directory, so your own Cursor config and the trial workspace are left untouched.
+
 ### All options
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `backend` | `claude` | Subprocess backend: `claude` or `codex` |
+| `backend` | `claude` | Subprocess backend: `claude`, `codex` or `cursor` |
 | `model` | `claude-opus-5-5` | Evaluator model |
 | `dimensions_file` | `assessment_dimensions.json` | Scoring dimensions file |
 | `max_turns` | `60` | Max evaluator conversation turns (raise for DDD-rich workspaces with many small files) |

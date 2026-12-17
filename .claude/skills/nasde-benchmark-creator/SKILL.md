@@ -257,7 +257,7 @@ Each variant is a directory under `variants/<variant-name>/` with a required `va
 ### variant.toml (required)
 
 ```toml
-agent = "claude"   # or "codex" or "gemini"
+agent = "claude"   # or "codex", "gemini" or "cursor"
 ```
 
 For Codex variants, **always** set the model explicitly to avoid inheriting the Claude model from `nasde.toml`:
@@ -348,6 +348,21 @@ variants/gemini-baseline/
 > closing `---`. See
 > [ADR-012](../../../docs/adr/012-native-codex-gemini-skill-injection.md).
 
+### Cursor CLI variant
+
+Runs the Cursor Agent CLI (part of Grok Build) — `agent = "cursor"`, model with the `cursor/` prefix.
+
+```
+variants/cursor-baseline/
+  variant.toml       # agent = "cursor", model = "cursor/composer-2.5"
+  AGENTS.md          # Instructions (injected to /app/AGENTS.md)
+  cursor_skills/     # Optional: skill snapshots (native injection -> ~/.cursor/skills/)
+    my-skill/
+      SKILL.md       # MUST start with --- YAML frontmatter (name + description)
+```
+
+Auth is `CURSOR_API_KEY` (or `GROK_BUILD_API_KEY`); effort via `reasoning_effort` (`low`/`medium`/`high`/`xhigh`/`max`) with `model` kept as the base slug; nasde renders the suffixed `--model` slug (`claude-opus-5-5-high`), and a model without suffixed variants (`composer-2.5`) rejects effort at run time. Skills are registered natively like Codex/Gemini; `[[skill]]`/plugin skills go only to `~/.cursor/skills` (not also to `/app/.claude/skills/`, which `cursor-agent` reads too).
+
 If no `harbor_config.json` exists, `nasde` auto-generates one from `variant.toml`. To customize (e.g., add MCP servers), create it explicitly:
 
 ```json
@@ -376,7 +391,7 @@ Design variants to test specific hypotheses:
 - **Guided** — detailed domain-specific guidance, patterns to follow
 - **Skill-augmented** — skills injected for domain expertise (e.g., tactical DDD)
 - **Tool-augmented** — MCP server access (e.g., codebase search)
-- **Cross-agent** — same instructions for Claude, Codex, and Gemini to compare agent performance
+- **Cross-agent** — same instructions for Claude, Codex, Gemini, and Cursor to compare agent performance
 
 Every benchmark needs at least one variant (typically `vanilla` or `baseline`).
 

@@ -21,6 +21,7 @@ from nasde_toolkit.runner import (
     _ensure_auth,
     _generate_harbor_config,
     _is_codex_agent,
+    _is_cursor_agent,
     _is_gemini_agent,
     collect_available_variants,
     load_variant_agent_type,
@@ -547,3 +548,112 @@ def test_collect_sandbox_files_omits_claude_config_when_absent(tmp_path: Path) -
     result = _collect_sandbox_files(variant_dir)
 
     assert "/logs/agent/sessions/.claude.json" not in result
+
+
+# ---------------------------------------------------------------------------
+# cursor agent family
+# ---------------------------------------------------------------------------
+
+CURSOR_PATH = "nasde_toolkit.agents.configurable_cursor:ConfigurableCursor"
+
+
+def test_load_variant_agent_type_cursor(tmp_path: Path) -> None:
+    (tmp_path / "variant.toml").write_text('agent = "cursor"\nmodel = "cursor/composer-2.5"')
+    assert load_variant_agent_type(tmp_path) == "cursor"
+
+
+def test_is_cursor_agent() -> None:
+    assert _is_cursor_agent(CURSOR_PATH)
+    assert _is_cursor_agent("harbor.agents.installed.cursor_cli:CursorCli")
+    assert not _is_cursor_agent("nasde_toolkit.agents.configurable_claude:ConfigurableClaude")
+    assert not _is_cursor_agent(None)
+
+
+def test_generate_harbor_config_cursor_variant_with_skills(tmp_path: Path) -> None:
+    variant_dir = tmp_path / "variants" / "cursor-skilled"
+    variant_dir.mkdir(parents=True)
+    (variant_dir / "AGENTS.md").write_text("# Cursor")
+    (variant_dir / "variant.toml").write_text('agent = "cursor"')
+    skill_dir = variant_dir / "cursor_skills" / "tactical-ddd"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("---\nname: tactical-ddd\ndescription: x\n---\n")
+
+    _generate_harbor_config(variant_dir, "cursor-skilled")
+
+    agent = json.loads((variant_dir / "harbor_config.json").read_text())["agents"][0]
+    assert agent["import_path"] == CURSOR_PATH
+    assert "/app/AGENTS.md" in agent["kwargs"]["sandbox_files"]
+    assert not any(".cursor/skills" in k for k in agent["kwargs"]["sandbox_files"])
+    assert agent["skills"] == [str(skill_dir.resolve())]
+
+
+def test_ensure_auth_cursor_with_api_key() -> None:
+    with patch.dict("os.environ", {"CURSOR_API_KEY": "key_test"}, clear=True):
+        _ensure_auth(CURSOR_PATH)
+
+
+def test_ensure_auth_cursor_bridges_grok_build_api_key() -> None:
+    with patch.dict("os.environ", {"GROK_BUILD_API_KEY": "key_grok"}, clear=True):
+        _ensure_auth(CURSOR_PATH)
+        assert os.environ["CURSOR_API_KEY"] == "key_grok"
+
+
+def test_ensure_auth_cursor_key_wins_over_grok_build_key() -> None:
+    with patch.dict("os.environ", {"CURSOR_API_KEY": "key_cursor", "GROK_BUILD_API_KEY": "key_grok"}, clear=True):
+        _ensure_auth(CURSOR_PATH)
+        assert os.environ["CURSOR_API_KEY"] == "key_cursor"
+
+
+def test_ensure_auth_cursor_missing_raises(capsys: pytest.CaptureFixture[str]) -> None:
+    with patch.dict("os.environ", {}, clear=True), pytest.raises(SystemExit):
+        _ensure_auth(CURSOR_PATH)
+    out = capsys.readouterr().out
+    assert "CURSOR_API_KEY" in out
+    assert "GROK_BUILD_API_KEY" in out
+    assert ".env" in out
+    assert "export_cursor_api_key.sh" in out
+
+
+def test_cursor_variant_economics_use_project_pricing_override_and_harbor_gets_no_pricing(
+    tmp_project: ProjectConfig,
+) -> None:
+    from nasde_toolkit.pricing import load_pricing_layered
+    from nasde_toolkit.token_metrics import build_trial_economics
+
+    variant_dir = tmp_project.project_dir / "variants" / "cursor-vanilla"
+    variant_dir.mkdir(parents=True)
+    (variant_dir / "AGENTS.md").write_text("# Cursor")
+    (variant_dir / "variant.toml").write_text('agent = "cursor"\nmodel = "cursor/composer-2.5"')
+    _generate_harbor_config(variant_dir, "cursor-vanilla")
+    (tmp_project.project_dir / "pricing.toml").write_text(
+        dedent(
+            """\
+            [models."cursor/composer-2.5"]
+            input_per_1m = 100.0
+            output_per_1m = 200.0
+            cached_input_per_1m = 100.0
+            cache_write_per_1m = 100.0
+            as_of = "2026-12-15"
+            source = "project override"
+            """
+        )
+    )
+    trial_dir = tmp_project.project_dir / "trial"
+    (trial_dir / "agent").mkdir(parents=True)
+    trajectory = {"final_metrics": {"total_prompt_tokens": 1_000_000, "total_completion_tokens": 1_000_000}}
+    (trial_dir / "agent" / "trajectory.json").write_text(json.dumps(trajectory))
+
+    merged = _build_merged_config(
+        config=tmp_project,
+        variant_config_path=variant_dir / "harbor_config.json",
+        variant_name="cursor-vanilla",
+        model="cursor/composer-2.5",
+        timeout_sec=None,
+        tasks_filter=None,
+    )
+    economics = build_trial_economics(trial_dir, "cursor/composer-2.5", load_pricing_layered(tmp_project.project_dir))
+
+    assert "pricing" not in merged["agents"][0]
+    assert "pricing" not in merged["agents"][0].get("kwargs", {})
+    assert economics["cost_usd"] == pytest.approx(300.0)
+    assert economics["cost_source"] == "pricing.toml"

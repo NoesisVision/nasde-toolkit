@@ -20,6 +20,9 @@ nasde run --variant codex-baseline --model gpt-6.1-sol -C my-benchmark
 # Gemini CLI variant
 nasde run --variant gemini-baseline --model google/gemini-3-flash-preview -C my-benchmark
 
+# Cursor Agent CLI variant (model carries the cursor/ prefix)
+nasde run --variant cursor-baseline --model cursor/composer-2.5 -C my-benchmark
+
 # Run a single task with experiment tracking
 nasde run --variant vanilla --tasks my-task -C my-benchmark --with-opik
 
@@ -37,7 +40,7 @@ nasde calibrate publish jobs/2026-03-13__14-30-00/movie__abc -C my-benchmark
 nasde calibrate pull-comments jobs/2026-03-13__14-30-00/movie__abc -C my-benchmark --json
 ```
 
-Authentication is covered in [Authentication & Opik](/nasde-toolkit/reference/authentication/) — in short, export an API key (`ANTHROPIC_API_KEY` / `CODEX_API_KEY` / `GEMINI_API_KEY`) **or** just use whatever OAuth subscription you're already logged into via `claude` / `codex` / `gemini login`.
+Authentication is covered in [Authentication & Opik](/nasde-toolkit/reference/authentication/) — in short, export an API key (`ANTHROPIC_API_KEY` / `CODEX_API_KEY` / `GEMINI_API_KEY` / `CURSOR_API_KEY`) **or** just use whatever OAuth subscription you're already logged into via `claude` / `codex` / `gemini login`.
 
 ## All commands
 
@@ -65,7 +68,7 @@ Authentication is covered in [Authentication & Opik](/nasde-toolkit/reference/au
 | `--variant` | Variant to run (defaults to config default) |
 | `--all-variants` | Run every available variant (Cartesian product with tasks) |
 | `--tasks` | Comma-separated task names to run |
-| `--model` | Model override (e.g. `claude-sonnet-5-5`, `o3`, `google/gemini-3-flash-preview`) |
+| `--model` | Model override (e.g. `claude-sonnet-5-5`, `o3`, `google/gemini-3-flash-preview`, `cursor/composer-2.5`) |
 | `--effort` | Reasoning-effort override (overrides `variant.toml reasoning_effort`; see [Configuration → Reasoning effort](/nasde-toolkit/reference/configuration/#reasoning-effort)) |
 | `--attempts`, `-n` | Independent agent attempts per task (Harbor `n_attempts`) — the sample size behind the `mean ±std` |
 | `--timeout` | Agent timeout in seconds |
@@ -75,4 +78,15 @@ Authentication is covered in [Authentication & Opik](/nasde-toolkit/reference/au
 | `--max-concurrent-eval` | Max concurrent assessment evaluations (default: 10) |
 | `--harbor-env` | Harbor execution environment (`docker`, `daytona`, `modal`, `e2b`, `runloop`, `gke`) |
 | `--job-suffix` | Custom suffix for the job directory name (default: random 6-char hex) |
+| `--project-dir`, `-C` | Path to evaluation project |
+
+## `nasde eval` options
+
+| Flag | Description |
+|------|-------------|
+| `--with-opik` | Upload scores to Opik |
+| `--eval-repetitions` | Judge evaluations per trial (default: from `nasde.toml [evaluation]`, fallback 3) |
+| `--eval-model` | Judge model override for this run (overrides `nasde.toml [evaluation] model`) |
+| `--eval-backend` | Judge backend override for this run: `claude`, `codex` or `cursor` |
+| `--max-concurrent-eval` | Max concurrent assessment evaluations (default: 10) |
 | `--project-dir`, `-C` | Path to evaluation project |

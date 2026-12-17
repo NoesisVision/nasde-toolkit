@@ -38,15 +38,13 @@ Usage in harbor_config.json::
 
 from __future__ import annotations
 
-import logging
-from pathlib import Path
 from typing import Any
 
 from harbor.agents.installed.codex import Codex, CodexOptions
 from harbor.environments.base import BaseEnvironment
 from pydantic import Field
 
-logger = logging.getLogger(__name__)
+from nasde_toolkit.agents.sandbox_setup import ensure_dns_resolution, upload_sandbox_files
 
 _DNS_FIX_COMMAND = (
     "timeout 5 getent hosts api.openai.com >/dev/null 2>&1"
@@ -95,33 +93,6 @@ class ConfigurableCodex(Codex):
 
     async def setup(self, environment: BaseEnvironment) -> None:
         """Fix cloud DNS, run base setup, then upload configured files."""
-        await self._ensure_dns_resolution(environment)
+        await ensure_dns_resolution(environment, _DNS_FIX_COMMAND)
         await super().setup(environment)
-        await self._upload_sandbox_files(environment)
-
-    async def _ensure_dns_resolution(self, environment: BaseEnvironment) -> None:
-        """Prepend public DNS resolvers if cloud sandbox cannot reach OpenAI.
-
-        Cloud sandboxes (Daytona, Modal, etc.) may land on runners whose DNS
-        resolvers cannot reach whitelisted domains.  Prepending Google/Cloudflare
-        public resolvers fixes this without affecting local Docker environments.
-        """
-        result = await environment.exec(command=_DNS_FIX_COMMAND)
-        if result.return_code == 0:
-            logger.debug("DNS resolution fix applied")
-        else:
-            logger.warning("DNS resolution fix failed: %s", result.stderr)
-
-    async def _upload_sandbox_files(self, environment: BaseEnvironment) -> None:
-        for target_path, source_path in self._sandbox_files.items():
-            resolved = Path(source_path).resolve()
-            if not resolved.is_file():
-                raise FileNotFoundError(
-                    f"sandbox_files: source '{source_path}' (resolved to '{resolved}') does not exist"
-                )
-            parent_dir = str(Path(target_path).parent)
-            await environment.exec(command=f"mkdir -p {parent_dir}")
-            await environment.upload_file(
-                source_path=resolved,
-                target_path=target_path,
-            )
+        await upload_sandbox_files(environment, self._sandbox_files.items())

@@ -634,6 +634,52 @@ def test_extra_skill_dirs_warns_on_malformed_frontmatter(tmp_path: Path, capsys:
     assert "missing YAML frontmatter" in " ".join(capsys.readouterr().out.split())
 
 
+def _cursor_variant(variant_dir: Path) -> Path:
+    variant_dir.mkdir(parents=True)
+    (variant_dir / "AGENTS.md").write_text("# a")
+    (variant_dir / "variant.toml").write_text('agent = "cursor"\nmodel = "cursor/composer-2.5"\n')
+    return variant_dir
+
+
+def test_extra_skill_dirs_route_only_native_for_cursor(tmp_path: Path) -> None:
+    """cursor-agent loads the workspace .claude/skills by default, so a
+    [[skill]] staged there AND into ~/.cursor/skills is listed twice (ADR-015 §3)."""
+    variant_dir = _cursor_variant(tmp_path / "variants" / "v")
+    referenced = _standalone_skill(tmp_path / "src", "refactor")
+    harbor_path = variant_dir / "harbor_config.json"
+    _generate_harbor_config(variant_dir, "v")
+
+    _ensure_harbor_config(
+        variant_dir, "v", {"/app/.claude/skills/refactor/SKILL.md": str(referenced / "SKILL.md")}, [str(referenced)]
+    )
+
+    assert _skills(harbor_path) == [str(referenced)]
+    assert not any(k.startswith("/app/.claude/skills/") for k in _sandbox(harbor_path))
+    assert _derived_keys(harbor_path) == []
+    assert _sandbox(harbor_path)["/app/AGENTS.md"] == str(variant_dir / "AGENTS.md")
+
+
+def test_cursor_refresh_drops_stale_claude_skill_entries(tmp_path: Path) -> None:
+    """A harbor_config.json written before the fix carries derived
+    /app/.claude/skills keys; the _nasde_derived_keys contract drops them."""
+    variant_dir = _cursor_variant(tmp_path / "variants" / "v")
+    harbor_path = variant_dir / "harbor_config.json"
+    _generate_harbor_config(variant_dir, "v")
+    config = json.loads(harbor_path.read_text())
+    stale_key = "/app/.claude/skills/refactor/SKILL.md"
+    config["agents"][0]["kwargs"]["sandbox_files"][stale_key] = "/tmp/worktree/SKILL.md"
+    config["agents"][0]["_nasde_derived_keys"] = [stale_key]
+    config["agents"][0]["kwargs"]["sandbox_files"]["/app/my-custom.yaml"] = "/host/custom.yaml"
+    harbor_path.write_text(json.dumps(config))
+
+    _ensure_harbor_config(variant_dir, "v", {stale_key: "/tmp/worktree/SKILL.md"}, [])
+
+    sandbox = _sandbox(harbor_path)
+    assert stale_key not in sandbox
+    assert sandbox["/app/my-custom.yaml"] == "/host/custom.yaml"
+    assert _derived_keys(harbor_path) == []
+
+
 # ---------------------------------------------------------------------------
 # [nasde.plugin] skills — integration through the REAL ensure_task_plugin (ADR-012)
 # ---------------------------------------------------------------------------
@@ -700,3 +746,17 @@ def test_plugin_skills_route_sandbox_for_claude(tmp_path: Path) -> None:
 
     assert "/app/.claude/skills/plug-skill/SKILL.md" in _sandbox(harbor_path)
     assert _skills(harbor_path) == []
+
+
+def test_plugin_skills_route_only_native_for_cursor(tmp_path: Path) -> None:
+    plugin = _make_local_plugin(tmp_path / "plugins", "my-plugin", "plug-skill")
+    config = _project_with_plugin(tmp_path, plugin)
+    variant_dir = _cursor_variant(tmp_path / "variants" / "v")
+    harbor_path = variant_dir / "harbor_config.json"
+    _generate_harbor_config(variant_dir, "v")
+
+    extra_sandbox, extra_skill_dirs = _prepare_task_environments(config, variant_dir)
+    _ensure_harbor_config(variant_dir, "v", extra_sandbox, extra_skill_dirs)
+
+    assert [Path(s).name for s in _skills(harbor_path)] == ["plug-skill"]
+    assert not any(k.startswith("/app/.claude/skills/") for k in _sandbox(harbor_path))

@@ -41,7 +41,7 @@ You don't have to write all of these by hand — the [authoring skills](/nasde-t
 
 ## 2. The agent solves it — in an isolated sandbox
 
-Nasde hands the task to the coding agent under test (Claude Code, Codex, or Gemini CLI) running inside a fresh, isolated container — locally on Docker by default, or on a [cloud sandbox provider](/nasde-toolkit/guides/running-benchmarks/) for horizontal scale. Isolation matters for two reasons:
+Nasde hands the task to the coding agent under test (Claude Code, Codex, Gemini CLI, or the Cursor Agent CLI) running inside a fresh, isolated container — locally on Docker by default, or on a [cloud sandbox provider](/nasde-toolkit/guides/running-benchmarks/) for horizontal scale. Isolation matters for two reasons:
 
 - **Safety** — the agent can `rm -rf`, install arbitrary packages, or loop your test suite without touching your machine.
 - **Fairness** — every trial starts from the same clean state, so a score difference reflects the *configuration* (the `CLAUDE.md`, the skill, the MCP server, the model, the reasoning effort), not leftover state from a previous run.
@@ -60,7 +60,7 @@ This is the standard verifier pattern used by [Harbor](https://www.harborframewo
 
 ## 4. The reviewer agent — reading the actual work
 
-This is the stage Nasde adds, and it's why the pipeline exists. A **second coding agent** (`claude` or `codex`) is pointed at the produced workspace and navigates it with real tools — `Read`, `Glob`, `Grep`, optionally MCP analysis servers — reading only what each dimension needs rather than stuffing the whole repo into a prompt. That's what keeps the review tractable on large codebases. It can also read the agent's full **trajectory** (tool calls, tokens, timing), so your criteria can judge the *process*, not just the final files.
+This is the stage Nasde adds, and it's why the pipeline exists. A **second coding agent** (`claude`, `codex` or `cursor-agent`) is pointed at the produced workspace and navigates it with real tools — `Read`, `Glob`, `Grep`, optionally MCP analysis servers — reading only what each dimension needs rather than stuffing the whole repo into a prompt. That's what keeps the review tractable on large codebases. It can also read the agent's full **trajectory** (tool calls, tokens, timing), so your criteria can judge the *process*, not just the final files.
 
 The reviewer's reference point is **two files you write** when creating the benchmark:
 

@@ -10,11 +10,15 @@ Most first-run problems fall into a handful of buckets. Here's how to recognize 
 ### "Cannot connect to the Docker daemon"
 The sandbox needs Docker running. Start Docker Desktop (or your daemon) and re-run. If you'd rather not run containers locally, use a [cloud sandbox provider](/nasde-toolkit/guides/running-benchmarks/#cloud-sandbox-providers) with `--harbor-env daytona`.
 
+### A Cursor trial fails right away, or `cursor-agent` is not found
+A rejected `cursor/<model>` slug or effort comes from `cursor-agent` itself, not Nasde — Nasde does no local check, so read the agent log in the trial's `agent/` folder. Use the `cursor/` prefix with the base slug (`cursor/claude-opus-5-5`) and set effort via `reasoning_effort`; Nasde turns it into the suffixed slug `cursor-agent` expects (`claude-opus-5-5-high`). A model with no suffixed variants, such as `composer-2.5`, rejects any effort with the CLI's "Cannot use this model" error, so leave `reasoning_effort` unset for it or pick a model that has effort variants. If the **judge** reports `cursor-agent` not found, install the Cursor Agent CLI (not the `grok` CLI) or pass `--without-eval`.
+
 ### Authentication errors / empty API key
 Nasde uses whatever you're already logged into. If a run fails with an auth or empty-key error:
 - **Claude**: `ANTHROPIC_API_KEY`, or `CLAUDE_CODE_OAUTH_TOKEN` from `claude` login.
 - **Codex**: `CODEX_API_KEY`, or `codex login` for the ChatGPT subscription (an API key always wins over OAuth when both are set).
 - **Gemini**: `GEMINI_API_KEY` / `GOOGLE_API_KEY`, or `gemini login`.
+- **Cursor**: `CURSOR_API_KEY` (or `GROK_BUILD_API_KEY`) — export it, put it in `.env`, or `source scripts/export_cursor_api_key.sh`. There is no OAuth route, and a Grok API key (`XAI_API_KEY`) does not work.
 
 See [Authentication & Opik](/nasde-toolkit/reference/authentication/) for the full per-agent setup.
 
@@ -49,10 +53,10 @@ If two configs differ by less than their combined spread, run more attempts befo
 ## FAQ
 
 **Do I need an API key, or is a subscription enough?**
-A subscription is enough to get going — runs reuse your `claude` / `codex` / `gemini` CLI login. API keys work too when you have them.
+A subscription is enough to get going — runs reuse your `claude` / `codex` / `gemini` CLI login (Cursor needs an API key). API keys work too when you have them.
 
 **Does Nasde run the agents interactively?**
-No — it drives them **non-interactively** (`claude -p`, `codex exec`, the Gemini CLI equivalent), scripting them rather than chatting. An interactive mode is **planned** but not available yet.
+No — it drives them **non-interactively** (`claude -p`, `codex exec`, `cursor-agent -p`, the Gemini CLI equivalent), scripting them rather than chatting. An interactive mode is **planned** but not available yet.
 
 **Does running it programmatically affect my Claude plan?**
 Nasde's non-interactive use counts as *programmatic* use of Claude. Anthropic has announced that **from June 15, 2026, paid Claude plans include a dedicated monthly credit for programmatic usage** (covering `claude -p`, the Agent SDK, and Claude Code GitHub Actions), so running Nasde on a paid plan is supported. Check [Anthropic's current terms](https://www.anthropic.com/) for the credit and limits on your plan.

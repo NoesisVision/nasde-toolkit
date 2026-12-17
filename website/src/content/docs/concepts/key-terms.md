@@ -14,7 +14,7 @@ Nasde has its own vocabulary. If a word in the docs is unfamiliar, it's probably
 : One problem the agent must solve — an `instruction.md`, a starting codebase (`environment/`), a `test.sh` verifier, and per-task `assessment_criteria.md`. The thing you already know the answer to.
 
 **Variant**
-: One configuration of the agent under test — its family (`claude` / `codex` / `gemini`), model, instructions (`CLAUDE.md` etc.), skills, MCP servers, and reasoning effort. Comparing variants is the point of a benchmark. See [Configuration](/nasde-toolkit/reference/configuration/#varianttoml).
+: One configuration of the agent under test — its family (`claude` / `codex` / `gemini` / `cursor`), model, instructions (`CLAUDE.md` etc.), skills, MCP servers, and reasoning effort. Comparing variants is the point of a benchmark. See [Configuration](/nasde-toolkit/reference/configuration/#varianttoml).
 
 **Dimension**
 : One axis the reviewer scores on — e.g. *Domain Modeling*, *Test Quality* — each with its own max score. Defined once per benchmark in `assessment_dimensions.json`. See [Assessment Criteria & Dimensions](/nasde-toolkit/creating-benchmarks/assessment-criteria/).

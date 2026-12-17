@@ -11,6 +11,8 @@ description: |
 
 # NASDE Benchmark Calibration
 
+Compare judge scores only within one judge backend: a Cursor judge and the Claude judge given the same model name share a score cluster, so do not mix `[evaluation] backend` values between calibration rounds (ADR-015).
+
 Close the loop between the LLM-as-a-Judge and a human reviewer. The judge scores trials against
 `assessment_criteria.md` (per task) and `assessment_dimensions.json` (benchmark-wide) — but an LLM
 judge is an imperfect grader, and how it reads the rubric may diverge from how a human grades the code.

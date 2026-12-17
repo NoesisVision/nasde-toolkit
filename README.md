@@ -20,7 +20,7 @@ Your team uses AI coding agents. Which setup works best on your codebase, and ho
 
 These choices (provider, model, configuration) each come with a different trade-off between quality and price. NASDE measures the whole harness: the agent together with its skills and MCP servers, run against your own tasks. For every run it reports a quality score along with the tokens and dollars spent, broken down by model and provider. That gives you something concrete to base decisions on: which model to standardize on, where to invest, and whether a migration is worth it.
 
-It runs on your own machine with the subscription you already have. Supported today: Claude Code, Codex CLI and Gemini CLI. Planned: Pi, Cursor and router-based setups.
+It runs on your own machine with the subscription you already have. Supported today: Claude Code, Codex CLI, Gemini CLI and the Cursor Agent CLI (part of Grok Build; nasde runs `cursor-agent`, not the `grok` CLI). Planned: Pi and router-based setups.
 
 ## How it works
 
@@ -28,7 +28,7 @@ A single `nasde run` command goes through four steps.
 
 1. **You describe a task you already understand.** You provide an instruction, a snapshot of the repo, and assessment criteria that say what a good solution looks like. The output can be anything the agent writes to its workspace: code, a migration plan, an ADR, a SQL script, updated docs.
 2. **The agent solves it in a sandbox.** It works in an isolated environment with no access to your machine or your real code. Every run starts from the same clean state, so configurations are compared fairly. Afterwards a simple `test.sh` gives a rough pass/fail signal. The sandbox is powered by [Harbor](https://www.harborframework.com/) and runs locally on Docker or in the cloud.
-3. **A reviewer agent scores the result against your criteria.** A second coding agent (`claude` or `codex`) reads through the workspace and scores the dimensions you defined (for example *domain modeling* or *test quality*) on the scale you chose. It stays cheap in tokens even on large codebases.
+3. **A reviewer agent scores the result against your criteria.** A second coding agent (`claude`, `codex` or `cursor-agent`) reads through the workspace and scores the dimensions you defined (for example *domain modeling* or *test quality*) on the scale you chose. It stays cheap in tokens even on large codebases.
 4. **Results go to a dashboard (optional).** You can browse scores, compare variants and follow how your setup changes over time in [Opik](https://www.comet.com/site/products/opik/).
 
 You decide what "good" means. NASDE runs the experiment and applies the same assessment every time.
@@ -57,7 +57,7 @@ The full documentation is at [noesisvision.github.io/nasde-toolkit](https://noes
 
 Mostly for deciding on cost and quality in your AI coding stack: which agent, model, provider and configuration fit your codebase and your budget. Some typical uses:
 
-- **Compare providers and models.** Claude Code vs. Codex vs. Gemini, Sonnet vs. Opus, on your tasks. You see the score next to the tokens and dollars spent, and can pick the best quality for the money.
+- **Compare providers and models.** Claude Code vs. Codex vs. Gemini vs. Cursor, Sonnet vs. Opus, on your tasks. You see the score next to the tokens and dollars spent, and can pick the best quality for the money.
 - **Check whether a migration is worth it.** Before you standardize on a new agent or model, measure how output quality and spend actually change.
 - **Measure the whole harness.** Run your real `CLAUDE.md`, skills and MCP servers together and see how the complete configuration does.
 - **Tune a single skill or config.** Compare a baseline with "with my new skill" and see which dimensions move.

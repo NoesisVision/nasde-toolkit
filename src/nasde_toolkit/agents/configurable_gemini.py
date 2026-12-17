@@ -46,6 +46,8 @@ from harbor.agents.installed.gemini_cli import GeminiCli, GeminiCliOptions
 from harbor.environments.base import BaseEnvironment
 from pydantic import Field
 
+from nasde_toolkit.agents.sandbox_setup import ensure_dns_resolution, upload_sandbox_files
+
 logger = logging.getLogger(__name__)
 
 _DNS_FIX_COMMAND = (
@@ -158,8 +160,8 @@ class ConfigurableGemini(GeminiCli):
            script overwrites ~/.gemini/settings.json.  We merge our auth
            config into the file that Harbor created.
         """
-        await self._ensure_dns_resolution(environment)
-        await self._upload_sandbox_files(environment)
+        await ensure_dns_resolution(environment, _DNS_FIX_COMMAND)
+        await upload_sandbox_files(environment, self._sandbox_files.items())
         await super().setup(environment)
         await self._inject_oauth_if_needed(environment)
 
@@ -176,25 +178,3 @@ class ConfigurableGemini(GeminiCli):
         logger.info("Injecting Gemini OAuth credentials into sandbox")
         await _write_oauth_to_sandbox(environment, oauth_creds_json)
         logger.info("Gemini OAuth injection complete")
-
-    async def _ensure_dns_resolution(self, environment: BaseEnvironment) -> None:
-        """Prepend public DNS resolvers if cloud sandbox cannot reach Google APIs."""
-        result = await environment.exec(command=_DNS_FIX_COMMAND)
-        if result.return_code == 0:
-            logger.debug("DNS resolution fix applied")
-        else:
-            logger.warning("DNS resolution fix failed: %s", result.stderr)
-
-    async def _upload_sandbox_files(self, environment: BaseEnvironment) -> None:
-        for target_path, source_path in self._sandbox_files.items():
-            resolved = Path(source_path).resolve()
-            if not resolved.is_file():
-                raise FileNotFoundError(
-                    f"sandbox_files: source '{source_path}' (resolved to '{resolved}') does not exist"
-                )
-            parent_dir = str(Path(target_path).parent)
-            await environment.exec(command=f"mkdir -p {parent_dir}")
-            await environment.upload_file(
-                source_path=resolved,
-                target_path=target_path,
-            )

@@ -71,7 +71,22 @@ as_of = "2026-06-08"
 source = "https://…"
 ```
 
-A model that isn't in the catalog still gets token metrics — only its `cost_usd` is left blank (with a warning), never a wrong number.
+A model that isn't in the catalog still gets token metrics — only its `cost_usd` is left blank (with a warning), never a wrong number. The one exception is `cursor/*` models: the catalog bundles list rates for `cursor/composer-2.5`, `cursor/claude-opus-5-5` and `cursor/claude-sonnet-5-5`, and any other `cursor/*` model falls back to Harbor's own cost estimate from the trajectory. Every trial records where its cost came from in `cost_source` (`pricing.toml`, `harbor:<source>`, or `null`), and the `nasde run` summary marks Harbor-estimated costs with `*` — add the model to a `pricing.toml` for a catalog price.
+
+With `--with-opik`, the Cursor CLI emits only run totals, so earlier agent steps show zero tokens and cost in the trace and the last step carries the whole run. The trace total is meaningful; individual steps are not.
+
+The bundled Cursor rates are the published list rates, without the Teams/Enterprise **Grok Build Token Rate** (+$0.25/M on input, output and cached tokens, formerly the Cursor Token Rate). That surcharge is plan-specific, so add it with an override:
+
+```toml
+# ~/.nasde/pricing.toml — Teams/Enterprise: list + $0.25/M Grok Build Token Rate
+[models."cursor/claude-opus-5-5"]
+input_per_1m = 4.25
+output_per_1m = 20.25
+cached_input_per_1m = 0.45
+cache_write_per_1m = 5.25
+as_of = "2026-12-02"
+source = "https://docs.grok.com/build/agents-window/models-and-pricing (+ Grok Build Token Rate)"
+```
 
 ### Overriding rates — drop a `pricing.toml`
 

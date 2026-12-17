@@ -19,7 +19,7 @@ One `nasde run` command executes the whole chain.
 
 1. **You describe a task you already understand.** An instruction, a repo snapshot, and the assessment criteria describing what a good solution looks like. The output can be anything the agent writes into its workspace — code, a migration plan, an ADR, a SQL script, updated docs.
 2. **The agent solves it in a sandbox.** The agent works in a safe, isolated environment — it can't touch your machine or your real code. Every run starts from the same clean state, so different configurations get a fair comparison. When it's done, a quick `test.sh` check gives a rough pass/fail signal. Powered by [Harbor](https://www.harborframework.com/), runs locally on Docker or in the cloud.
-3. **A reviewer agent assesses the result against your criteria.** After initial rough tests pass or fail, a second coding agent (`claude` or `codex`) navigates the workspace and scores your chosen dimensions (e.g. *domain modeling*, *test quality*) on whatever scale you picked. The review stays token-efficient even on large codebases.
+3. **A reviewer agent assesses the result against your criteria.** After initial rough tests pass or fail, a second coding agent (`claude`, `codex` or `cursor-agent`) navigates the workspace and scores your chosen dimensions (e.g. *domain modeling*, *test quality*) on whatever scale you picked. The review stays token-efficient even on large codebases.
 4. **Results land in a dashboard (optional).** Browse scores, compare variants, and track how your agent setup evolves over time — optionally via [Opik](https://www.comet.com/site/products/opik/).
 
 You're the one defining "what good looks like." Nasde just automates running the experiment and assessing it the same way every time.
@@ -59,7 +59,7 @@ It helps to be clear about the boundaries before you invest:
 
 **Nasde is:**
 - A way to **measure and compare agent configurations** (skills, `CLAUDE.md`, MCP, model, reasoning effort) on tasks you define.
-- A **local, offline-friendly** tool — runs on your machine via Docker, billed through your existing `claude` / `codex` / `gemini` subscription or API key.
+- A **local, offline-friendly** tool — runs on your machine via Docker, billed through your existing `claude` / `codex` / `gemini` subscription or API key (Cursor uses an API key).
 - A framework for **building your own benchmarks** from real work (e.g. your git history), with multi-dimensional LLM-as-a-Judge scoring.
 
 **Nasde is not:**
@@ -70,13 +70,13 @@ It helps to be clear about the boundaries before you invest:
 
 ### How Nasde drives the agents
 
-Nasde runs every agent **non-interactively** — it scripts them rather than chatting with them, using each tool's programmatic mode (`claude -p`, `codex exec`, and the Gemini CLI equivalent) under the hood, for both the agent under test and the reviewer. An **interactive mode is planned** but not available yet.
+Nasde runs every agent **non-interactively** — it scripts them rather than chatting with them, using each tool's programmatic mode (`claude -p`, `codex exec`, `cursor-agent -p`, and the Gemini CLI equivalent) under the hood, for both the agent under test and the reviewer. An **interactive mode is planned** but not available yet.
 
 Because it uses Claude programmatically, Nasde falls under Anthropic's terms for programmatic use. Anthropic has announced that, **from June 15, 2026, paid Claude plans include a dedicated monthly credit for programmatic usage** — covering `claude -p`, the Claude Agent SDK, and Claude Code GitHub Actions, among others. So running Nasde on a paid Claude subscription is expected and supported; check [Anthropic's current terms](https://www.anthropic.com/) for the exact credit and limits that apply to your plan.
 
 ### Agents and providers
 
-**Today** Nasde drives **Claude Code, the Codex CLI, and the Gemini CLI** — so you can already compare across three providers on the same tasks, with quality and cost side by side. **Planned:** Pi, Cursor, and router-based setups — so a single benchmark spans every agent and router you're weighing, and a migration decision comes with full visibility into the quality-vs-cost trade-offs.
+**Today** Nasde drives **Claude Code, the Codex CLI, the Gemini CLI, and the Cursor Agent CLI** (part of Grok Build) — so you can already compare across four providers on the same tasks, with quality and cost side by side. **Planned:** Pi and router-based setups — so a single benchmark spans every agent and router you're weighing, and a migration decision comes with full visibility into the quality-vs-cost trade-offs.
 
 ## What do I use it for?
 
@@ -84,7 +84,7 @@ The core use is a **cost-and-quality decision** about your AI coding stack: *whi
 
 Typical things you'd do with it:
 
-- **Compare providers and models on quality *and* cost** — Claude Code vs. Codex vs. Gemini, Sonnet vs. Opus, against *your* tasks; see the score *and* the tokens and dollars each one spends, so you can pick the best quality-per-dollar for your budget.
+- **Compare providers and models on quality *and* cost** — Claude Code vs. Codex vs. Gemini vs. Cursor, Sonnet vs. Opus, against *your* tasks; see the score *and* the tokens and dollars each one spends, so you can pick the best quality-per-dollar for your budget.
 - **Decide whether a migration pays off** — before standardizing on a new agent or model, measure what actually changes in output quality and in spend.
 - **Measure your whole harness, not just one skill** — run your real `CLAUDE.md` + skills + MCP servers as a unit, and see how the full configuration performs, not just an isolated component.
 - **Tune a single skill or config** — baseline vs. "with my new skill"; see whether it moves the score up or down, and on which dimensions.

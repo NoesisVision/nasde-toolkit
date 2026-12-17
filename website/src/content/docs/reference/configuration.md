@@ -9,9 +9,9 @@ A benchmark is a directory of plain files. This page covers the layout and the t
 
 For the impatient — a variant under test is a directory under `variants/<name>/` with:
 
-- **`variant.toml`** *(required)* — agent type (`claude` / `codex` / `gemini`), model, optional `reasoning_effort`, optional `tasks` scope, optional `[[skill]]` references.
-- **`CLAUDE.md`** / **`AGENTS.md`** / **`GEMINI.md`** — the agent's instructions (one file, matching the family).
-- **`skills/`** *(optional)* — Claude Code skills copied in whole (Codex: `agents_skills/`, Gemini: `gemini_skills/`).
+- **`variant.toml`** *(required)* — agent type (`claude` / `codex` / `gemini` / `cursor`), model, optional `reasoning_effort`, optional `tasks` scope, optional `[[skill]]` references.
+- **`CLAUDE.md`** / **`AGENTS.md`** / **`GEMINI.md`** — the agent's instructions (one file, matching the family; Cursor uses `AGENTS.md`).
+- **`skills/`** *(optional)* — Claude Code skills copied in whole (Codex: `agents_skills/`, Gemini: `gemini_skills/`, Cursor: `cursor_skills/`).
 
 That's the whole agent-under-test surface. The walkthrough — what each knob is *for* — is in [Configuring the agent under test](/nasde-toolkit/guides/running-benchmarks/#configuring-the-agent-under-test); the formats are below.
 
@@ -46,6 +46,9 @@ my-benchmark/
     gemini-baseline/           # Gemini CLI variant
       variant.toml             # agent = "gemini", model = "google/gemini-3-flash-preview"
       GEMINI.md                # Gemini instructions (injected to /app/GEMINI.md)
+    cursor-baseline/           # Cursor Agent CLI variant
+      variant.toml             # agent = "cursor", model = "cursor/composer-2.5"
+      AGENTS.md                # Cursor instructions (injected to /app/AGENTS.md)
   evaluator_skills/            # Optional: skills for the evaluator agent
     code-review/
       SKILL.md
@@ -53,7 +56,7 @@ my-benchmark/
   jobs/                        # Trial output (gitignored)
 ```
 
-Each agent family injects its instructions differently: Claude Code variants get `CLAUDE.md` → `/app/CLAUDE.md`, Codex variants `AGENTS.md` → `/app/AGENTS.md`, Gemini variants `GEMINI.md` → `/app/GEMINI.md`. Codex/Gemini skills live under `agents_skills/` and `gemini_skills/` respectively — and their `SKILL.md` **must start with a `---` YAML frontmatter line** (see [Plugins & Skills → how skills reach each agent](/nasde-toolkit/guides/plugins-and-skills/#how-skills-reach-each-agent)).
+Each agent family injects its instructions differently: Claude Code variants get `CLAUDE.md` → `/app/CLAUDE.md`, Codex variants `AGENTS.md` → `/app/AGENTS.md`, Gemini variants `GEMINI.md` → `/app/GEMINI.md`, Cursor variants `AGENTS.md` → `/app/AGENTS.md`. Codex/Gemini/Cursor skills live under `agents_skills/`, `gemini_skills/` and `cursor_skills/` respectively — and their `SKILL.md` **must start with a `---` YAML frontmatter line** (see [Plugins & Skills → how skills reach each agent](/nasde-toolkit/guides/plugins-and-skills/#how-skills-reach-each-agent)).
 
 ### What each task file does
 
@@ -91,7 +94,7 @@ base_image = "ubuntu:22.04"
 build_commands = []
 
 [evaluation]
-backend = "claude"                            # "claude" (default) | "codex"
+backend = "claude"                            # "claude" (default) | "codex" | "cursor"
 model = "claude-opus-5-5"
 dimensions_file = "assessment_dimensions.json"
 # eval_repetitions = 3                        # Judge evaluations per trial (default 3)
@@ -114,8 +117,8 @@ The `[evaluation]` block is the reviewer agent's configuration — see [Configur
 Every variant directory must contain a `variant.toml` declaring the agent type **and** the model:
 
 ```toml
-agent = "claude"                   # "claude" | "codex" | "gemini"
-model = "claude-sonnet-5-5"        # model appropriate for the agent family
+agent = "claude"                   # "claude" | "codex" | "gemini" | "cursor"
+model = "claude-sonnet-5-5"        # model appropriate for the agent family (Cursor: `cursor/<slug>`, e.g. cursor/composer-2.5)
 reasoning_effort = "high"          # optional — see Reasoning effort below
 ```
 
@@ -125,7 +128,7 @@ If no `harbor_config.json` exists, one is auto-generated from the agent type.
 
 How hard the model thinks is a configuration you should set deliberately, not leave to chance. Each agent family ships a *different* default level, and those defaults are not comparable — Codex's `high` is the top of its three levels, while Claude's `high` is only the middle of five (`xhigh` and `max` sit above it). Comparing two agents on their respective defaults silently compares different thinking budgets.
 
-Set the effort explicitly with the optional `reasoning_effort` field in `variant.toml`, or override it for a single run with `nasde run --effort`. Priority is **`--effort` > `variant.toml reasoning_effort` > Harbor's family default** (left unset means Nasde passes nothing and the family default applies). Typical levels (for reference — the exact set differs per model and changes over time): Claude `low`/`medium`/`high`/`xhigh`/`max`, Codex `none`/`minimal`/`low`/`medium`/`high`/`xhigh`, Gemini `minimal`/`low`/`medium`/`high`. Nasde does **not** police the value — it passes whatever you set straight to the agent, which is the source of truth and rejects an unknown level itself; this avoids a stale built-in list wrongly blocking a newly-valid level.
+Set the effort explicitly with the optional `reasoning_effort` field in `variant.toml`, or override it for a single run with `nasde run --effort`. Priority is **`--effort` > `variant.toml reasoning_effort` > Harbor's family default** (left unset means Nasde passes nothing and the family default applies). Typical levels (for reference — the exact set differs per model and changes over time): Claude `low`/`medium`/`high`/`xhigh`/`max`, Codex `none`/`minimal`/`low`/`medium`/`high`/`xhigh`, Gemini `minimal`/`low`/`medium`/`high`, Cursor `low`/`medium`/`high`/`xhigh`/`max`. For Cursor, keep `model` as the base slug (e.g. `cursor/claude-opus-5-5`); Nasde passes `cursor-agent` the suffixed slug it lists, such as `claude-opus-5-5-high`. The levels differ per Cursor model: `cursor-agent models` lists `claude-opus-5-5` only as `-low`/`-medium`/`-high`, `claude-sonnet-5-5` up to `-max`, and `composer-2.5` with none. A level the model does not list fails at run time with the CLI's "Cannot use this model" error. Nasde does **not** police the value — it passes whatever you set straight to the agent, which is the source of truth and rejects an unknown level itself; this avoids a stale built-in list wrongly blocking a newly-valid level.
 
 The effort you set is stamped onto each trial (`reasoning_effort` in `assessment_summary.json` and `metrics.json`), and the `nasde run` cost table groups by `(agent, model, effort)` — a different effort is treated as a different configuration and never averaged in with another.
 

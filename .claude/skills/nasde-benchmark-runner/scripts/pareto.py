@@ -76,7 +76,7 @@ PROVIDER_COLORS = {
 }
 
 VANILLA_MARKER = "o"
-PROVIDER_PREFIXES = ("claude-", "codex-", "gemini-", "gpt-")
+PROVIDER_PREFIXES = ("claude-", "codex-", "gemini-", "cursor-", "gpt-")
 SKILL_MARKERS = ("s", "^", "D", "v", "P", "X", "*", "<", ">", "h")
 
 
@@ -520,7 +520,7 @@ def _short_model(model_name: str) -> str:
 def _skill_name(agent: str) -> str:
     """The skill/variant identity behind an agent_name, or "" for plain vanilla.
 
-    Strips the provider prefix (claude-/codex-/...) so `claude-ntcoding-tactical-ddd`
+    Strips the agent-family prefix (claude-/codex-/gemini-/cursor-/...) so `claude-ntcoding-tactical-ddd`
     and `codex-ntcoding-tactical-ddd` map to the same skill `ntcoding-tactical-ddd`
     (same marker shape across providers). Plain `vanilla` → "" (the circle).
     """

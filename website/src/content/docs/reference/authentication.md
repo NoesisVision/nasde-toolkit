@@ -1,12 +1,12 @@
 ---
 title: Authentication & Opik
-description: How Nasde auto-detects credentials per agent — Claude Code, OpenAI Codex, Gemini CLI — plus Opik tracing setup and how to verify results landed.
+description: How Nasde auto-detects credentials per agent — Claude Code, OpenAI Codex, Gemini CLI, Cursor Agent CLI — plus Opik tracing setup and how to verify results landed.
 ---
 
 Nasde auto-detects the required credentials based on the variant's agent type.
 
 :::note[Programmatic use]
-Nasde drives the agents **non-interactively** (`claude -p`, `codex exec`, and the Gemini CLI equivalent), so it counts as *programmatic* use of those tools. For Claude specifically, Anthropic has announced that **from June 15, 2026, paid plans include a dedicated monthly credit for programmatic usage** — covering `claude -p`, the Claude Agent SDK, and Claude Code GitHub Actions. Running Nasde on a paid Claude subscription is therefore supported; check [Anthropic's current terms](https://www.anthropic.com/) for the credit and limits on your plan.
+Nasde drives the agents **non-interactively** (`claude -p`, `codex exec`, `cursor-agent -p`, and the Gemini CLI equivalent), so it counts as *programmatic* use of those tools. For Claude specifically, Anthropic has announced that **from June 15, 2026, paid plans include a dedicated monthly credit for programmatic usage** — covering `claude -p`, the Claude Agent SDK, and Claude Code GitHub Actions. Running Nasde on a paid Claude subscription is therefore supported; check [Anthropic's current terms](https://www.anthropic.com/) for the credit and limits on your plan.
 :::
 
 ## Claude Code
@@ -78,6 +78,25 @@ uv run nasde run --variant gemini-baseline -C my-benchmark
 Nasde auto-detects `~/.gemini/oauth_creds.json` and injects the credentials into the sandbox. No env vars needed.
 
 API key env vars (`GEMINI_API_KEY`, `GOOGLE_API_KEY`, `GOOGLE_APPLICATION_CREDENTIALS`) always take priority over OAuth when present.
+
+## Cursor Agent CLI
+
+Cursor variants run the Cursor Agent CLI (`cursor-agent`, part of Grok Build) and authenticate with an API key — there is no OAuth route. Create a key in the Grok Build dashboard (formerly the Cursor dashboard).
+
+```bash
+export CURSOR_API_KEY=your-key
+# or put CURSOR_API_KEY=your-key in .env in the project dir (or its parent)
+source scripts/export_cursor_api_key.sh   # keeps CURSOR_API_KEY, copies GROK_BUILD_API_KEY, else reads the macOS Keychain
+uv run nasde run --variant cursor-vanilla -C my-benchmark
+```
+
+On Windows PowerShell, use `. .\scripts\export_cursor_api_key.ps1`. `GROK_BUILD_API_KEY` is an alias: Nasde copies it into `CURSOR_API_KEY` when only the alias is set, and a set `CURSOR_API_KEY` always wins. A Grok API key (`XAI_API_KEY`) does **not** work — Nasde targets `cursor-agent`, not the `grok` CLI.
+
+The key is tied to a Cursor account, and `cursor-agent` normally loads every plugin enabled on that account (their skills, MCP servers and hooks). In a trial Nasde blocks those downloads, so account plugins are excluded whoever owns the key. Workspace skills still load: the agent also sees Cursor's built-in skills, the skills your variant provides, and any skills checked into the task repository (for example `.claude/skills` or `.cursor/skills`). A vanilla Cursor variant is therefore not a skill-free baseline on a repository that ships skills. If `~/.cursor/plugins/cache` or `~/.cursor/plugins/marketplaces` already holds data in the container (for example a mounted host `~/.cursor`), the trial stops with an error rather than deleting it.
+
+By default Harbor installs the latest `cursor-agent` release in every fresh sandbox, so two runs of the same benchmark can use different CLI versions. For reproducible runs, build the task image with a tested `cursor-agent` on `PATH` and set `"skip_install": true` in the agent's `kwargs` in the variant's `harbor_config.json`. Check the agent's skill list again whenever you change that version, because the plugin block relies on undocumented CLI paths.
+
+A Cursor agent run with the default Claude judge needs Claude auth as well. The Cursor *judge* (`[evaluation] backend = "cursor"`) uses `CURSOR_API_KEY` / `GROK_BUILD_API_KEY` if set, otherwise your `cursor-agent login` session.
 
 ## Opik tracing
 

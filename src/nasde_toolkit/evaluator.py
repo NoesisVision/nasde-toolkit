@@ -23,6 +23,7 @@ from rich.console import Console
 
 from nasde_toolkit.config import EvaluationConfig
 from nasde_toolkit.evaluator_backends import create_backend
+from nasde_toolkit.evaluator_backends.cursor_subprocess import uses_context_dir
 from nasde_toolkit.evaluator_backends.protocol import AGENT_DIFF_FILENAME
 from nasde_toolkit.pricing import ModelPrice, load_pricing_layered
 from nasde_toolkit.token_metrics import build_trial_economics
@@ -123,6 +124,7 @@ class AssessmentSummary:
     token_usage: dict | None = None
     cost_usd: float | None = None
     pricing_as_of: str | None = None
+    cost_source: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -306,7 +308,7 @@ async def evaluate_trial(
     agent_diff_path, agent_diffstat = _materialize_agent_diff(workspace_path, trial_dir)
 
     trajectory_path = _resolve_trajectory_path(trial_dir, eval_config)
-    artifacts_dir = str(workspace_path) if eval_config.skills_dir else None
+    artifacts_dir = _resolve_artifacts_dir(workspace_path, eval_config)
     prompt = _build_evaluator_prompt(
         instruction,
         criteria,
@@ -548,12 +550,22 @@ def _resolve_task_name(result: dict) -> str:
     return name
 
 
+def _resolve_artifacts_dir(workspace_path: Path, eval_config: EvaluationConfig) -> str | None:
+    if uses_context_dir(eval_config):
+        return str(workspace_path.resolve())
+    if eval_config.skills_dir:
+        return str(workspace_path)
+    return None
+
+
 def _resolve_trajectory_path(trial_dir: Path, eval_config: EvaluationConfig) -> str | None:
     if not eval_config.include_trajectory:
         return None
     trajectory_file = trial_dir / "agent" / "trajectory.json"
     if not trajectory_file.exists():
         return None
+    if uses_context_dir(eval_config):
+        return str(trajectory_file.resolve())
     return "../../agent/trajectory.json"
 
 
@@ -899,13 +911,14 @@ def _enrich_with_economics(summary: AssessmentSummary, trial_dir: Path, pricing:
     summary.token_usage = economics["token_usage"]
     summary.cost_usd = economics["cost_usd"]
     summary.pricing_as_of = economics["pricing_as_of"]
+    summary.cost_source = economics["cost_source"]
 
 
 def _resolve_model_name(trial_dir: Path) -> str:
     config_path = trial_dir / "config.json"
     if config_path.exists():
         config = _load_json(config_path)
-        model: str = config.get("agent", {}).get("model_name", "")
+        model: str = config.get("agent", {}).get("model_name") or ""
         return model
     return ""
 

@@ -10,6 +10,25 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
 ## [Unreleased]
 
 ### Added
+- **Cursor support (agent + judge).** Variants can run the Cursor Agent CLI
+  (`cursor-agent`, now part of Grok Build; the `grok` CLI is not used) with
+  `agent = "cursor"` and a prefixed model (`model = "cursor/composer-2.5"`);
+  instructions come from `AGENTS.md`, skills from `cursor_skills/` (native
+  `~/.cursor/skills`), effort from `reasoning_effort` (keep `model` as the
+  base slug; nasde passes `cursor-agent` the suffixed slug it lists, e.g.
+  `claude-opus-5-5-high`; `composer-2.5` has no effort variants and rejects
+  effort at run time). Auth is `CURSOR_API_KEY` or `GROK_BUILD_API_KEY`
+  (`source scripts/export_cursor_api_key.sh`). `[evaluation] backend =
+  "cursor"` (or `--eval-backend cursor`) runs the judge read-only via
+  `cursor-agent -p --mode ask`. Cursor agent steps reach Opik with a correct
+  trace token/cost total: `cursor-agent` 2026.12.10 sends no per-call usage,
+  so the run totals sit on the last agent step (others zero); per-call
+  usage, if the CLI adds it, is used instead. Bundled prices for
+  `cursor/composer-2.5`, `cursor/claude-opus-5-5` and
+  `cursor/claude-sonnet-5-5` (list rates, no Teams/Enterprise Grok Build
+  Token Rate); other `cursor/*` models fall back to Harbor's estimate. Every
+  trial's economics gain `cost_source`. The run summary marks
+  Harbor-estimated costs with `*`. See ADR-015. ([#18-krz])
 - Bundled prices for `claude-fable-5-2` ($8/$40 per 1M tokens; cache read
   $0.20 = 0.025x input), `gpt-6.2-astra` ($8/$40), `gpt-6.2-sol` ($2/$10),
   `gpt-6.1-terra` ($1/$5) and `gpt-5.4-nano` ($0.20/$1.25). Every existing
@@ -47,12 +66,44 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
   is still required. The Claude/Codex/Gemini agents declare their
   `sandbox_files` kwarg on Harbor's `options_model`, which the 0.20+ job
   preflight validates with unknown kwargs forbidden. ([#88])
+- The `nasde run` cost table labels each row with the agent family
+  (`claude: vanilla / opus-5-5`, `cursor: vanilla / claude-opus-5-5`), read
+  from the trial's agent import path, so the same model run through two
+  agent CLIs is easy to tell apart. Grouping is unchanged. ([#18-krz])
 
 ### Fixed
 - `--with-opik` records one span per agent step. Each step was emitted twice,
   which doubled the token totals Opik shows for Codex runs; nasde's own
   `assessment_summary.json` / `metrics.json` economics were not affected.
   ([#88])
+- Claude, Codex and Gemini agents create the parent dir of each
+  `sandbox_files` target with a POSIX path and a quoted `mkdir`, so a
+  Windows host no longer creates `\app\...` in the Linux container and a
+  target path with spaces lands in the right dir. ([#18-krz])
+- `nasde eval` loads the project's `.env` (project dir or its parent), as
+  `nasde run` already does, so a judge key (e.g. `CURSOR_API_KEY`) or Opik
+  credentials kept there also work for a standalone re-evaluation.
+  ([#18-krz])
+- The Cursor judge can call the tools of its `[evaluation] mcp_config`
+  servers. Headless `cursor-agent` rejected every MCP tool call no permission
+  rule allowed, so the evaluation ran without them; nasde now also writes a
+  `.cursor/cli.json` allow rule (`Mcp(<name>:*)`) per staged server in the
+  judge's temp dir. ([#18-krz])
+- A Cursor agent no longer lists each `[[skill]]` / `[nasde.plugin]` skill
+  twice. `cursor-agent` 2026.12.14 reads the workspace `.claude/skills` by
+  default, so for Cursor these skills now go only to `~/.cursor/skills`, not
+  also to `/app/.claude/skills/`. ([#18-krz])
+- A Cursor agent trial no longer sees the plugins of the account behind
+  `CURSOR_API_KEY` (their skills, MCP servers and hooks; a live trial listed
+  about 70 such skills, e.g. Notion, Slack, superpowers). `cursor-agent` has
+  no switch for this, so before starting `cursor-agent` nasde puts an empty
+  file at its two plugin download paths (`~/.cursor/plugins/cache` and
+  `marketplaces`), as the user that runs the agent. Nothing is deleted: if
+  either path already holds data the trial stops with an error. Account
+  plugins are excluded; workspace skills still load (Cursor's built-ins, the
+  variant's skills and skills checked into the task repository). The default
+  install follows the latest `cursor-agent` release; for reproducible runs,
+  pin the CLI in the image and set `skip_install`. ([#18-krz])
 
 ### Security
 - Pinned `aiohttp>=3.14.4`, `certifi>=2026.10.18`, `filelock>=4.2.1`,
@@ -64,6 +115,12 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
   transitive via Harbor) for the December-2026 advisory batch:
   CVE-2026-144333..144405 (filelock <4.3.0) and CVE-2026-140095
   (semver <3.1.3). ([#101])
+- `pip-audit` temporarily ignores four orjson advisories (PYSEC-2026-4403..4406 /
+  CVE-2026-111182, CVE-2026-111186, CVE-2026-111189, CVE-2026-120506). They are
+  real, but orjson 3.13.0 is the latest release and no fix exists yet; orjson
+  enters only transitively via `opik`, which serializes trace data nasde builds
+  itself. Remove the ignores and raise the floor once orjson ships a fix.
+  ([#20-krz])
 
 ## [0.7.0] — 2026-10-15
 
@@ -767,3 +824,5 @@ Initial release under the **nasde-toolkit** name (rebrand from
 [#101]: https://github.com/NoesisVision/nasde-toolkit/pull/101
 [gh-litellm-2026-04]: https://github.com/BerriAI/litellm/security/advisories/GHSA-xqmj-j6mv-4862
 [#102]: https://github.com/NoesisVision/nasde-toolkit/pull/102
+[#20-krz]: https://github.com/krzykrucz/nasde-toolkit/pull/20
+[#18-krz]: https://github.com/krzykrucz/nasde-toolkit/pull/18

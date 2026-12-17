@@ -2,9 +2,9 @@
 
 ## Overview
 
-NASDE evaluates AI coding agents (e.g. Claude Code, OpenAI Codex, Gemini CLI) on programming tasks. It uses **Harbor** as the execution engine running agents in isolated sandbox environments and **Opik** as the observability platform for tracking results.
+NASDE evaluates AI coding agents (e.g. Claude Code, OpenAI Codex, Gemini CLI, the Cursor Agent CLI) on programming tasks. It uses **Harbor** as the execution engine running agents in isolated sandbox environments and **Opik** as the observability platform for tracking results.
 
-Key design: evaluation is **two-stage** — Harbor assesses functional correctness (tests pass/fail), then a separate reviewer agent (the `claude` or `codex` CLI, spawned as a subprocess) assesses architectural quality of the generated code.
+Key design: evaluation is **two-stage** — Harbor assesses functional correctness (tests pass/fail), then a separate reviewer agent (the `claude`, `codex` or `cursor-agent` CLI, spawned as a subprocess) assesses architectural quality of the generated code.
 
 ---
 
@@ -20,7 +20,7 @@ flowchart TB
 
     subgraph HARBOR ["2. Harbor — trial execution (isolated sandbox)"]
         JOB --> SANDBOX["Sandbox environment\n(Docker, Daytona, Modal, E2B, etc.)"]
-        SANDBOX --> SETUP["Configurable{Claude,Codex,Gemini}.setup()\n→ upload instruction files, skills, config"]
+        SANDBOX --> SETUP["Configurable{Claude,Codex,Gemini,Cursor}.setup()\n→ upload instruction files, skills, config"]
         SETUP --> AGENT["AI coding agent\nworks on the task"]
         AGENT --> TEST["test.sh — functional verification"]
         TEST --> REWARD["reward: 0.0 or 1.0"]
@@ -33,7 +33,7 @@ flowchart TB
 
     subgraph ASSESSMENT ["3. Assessment evaluation (host machine, always local)"]
         ARTIFACTS -->|"per trial,\nas each one ends"| EVAL["evaluator.evaluate_and_record_trial()\neval_repetitions judge calls (default 3)"]
-        EVAL --> SDK["Pluggable backend:\nClaudeSubprocessBackend ('claude -p')\nor CodexSubprocessBackend ('codex exec')\n(local subprocess, claude-opus-5-5 by default)\ntools: Read/Glob/Grep + MCP\ncwd = artifacts/workspace/\n+ optional skills & system prompt"]
+        EVAL --> SDK["Pluggable backend:\nClaudeSubprocessBackend ('claude -p')\nor CodexSubprocessBackend ('codex exec')\nor CursorSubprocessBackend ('cursor-agent -p --mode ask')\n(local subprocess, claude-opus-5-5 by default)\ntools: Read/Glob/Grep + MCP\ncwd = artifacts/workspace/\n+ optional skills & system prompt"]
         SDK --> SCORE["Score per dimension\n0..max_score, set per dimension"]
         SCORE --> JSON_OUT["assessment_eval_N.json (one per judge call)\n→ assessment_summary.json"]
         JSON_OUT --> OPIK_FB["Opik feedback scores\ndominant cluster mean:\narch_*, arch_*_std, eval_n,\nreward, duration_sec"]
@@ -178,7 +178,7 @@ flowchart TB
 
     subgraph Evaluator["CLI subprocess as evaluator (pluggable backend)"]
         PROMPT["Composite prompt:\ninstruction + rubric +\ndimension constraints"]
-        SDK_RUN["Backend subprocess call:\n  claude -p --output-format json (default)\n  codex exec --json --full-auto\nConfigurable:\nmodel (default: claude-opus-5-5)\ntools (default: Read/Glob/Grep)\nMCP servers (optional)\nskills (optional, via --add-dir + cwd)\nsystem prompt (optional)\nmax_turns (default: 60)"]
+        SDK_RUN["Backend subprocess call:\n  claude -p --output-format json (default)\n  codex exec --json --full-auto\n  cursor-agent -p --output-format json --mode ask\nConfigurable:\nmodel (default: claude-opus-5-5)\ntools (default: Read/Glob/Grep)\nMCP servers (optional)\nskills (optional, via --add-dir + cwd)\nsystem prompt (optional)\nmax_turns (default: 60)"]
         PARSE["Parse JSON from\nlast json code block"]
     end
 
@@ -239,7 +239,7 @@ The evaluator agent is configurable via `[evaluation]` in `nasde.toml`. All opti
 
 | Setting | Default | Purpose |
 |---------|---------|---------|
-| `backend` | `claude` | Subprocess backend: `claude` (`ClaudeSubprocessBackend`) or `codex` (`CodexSubprocessBackend`) |
+| `backend` | `claude` | Subprocess backend: `claude` (`ClaudeSubprocessBackend`), `codex` (`CodexSubprocessBackend`) or `cursor` (`CursorSubprocessBackend`) |
 | `model` | `claude-opus-5-5` | Evaluator model (Opus recommended for review quality) |
 | `dimensions_file` | `assessment_dimensions.json` | Path to scoring dimensions |
 | `max_turns` | `60` | Max conversation turns for evaluator |
@@ -250,10 +250,13 @@ The evaluator agent is configurable via `[evaluation]` in `nasde.toml`. All opti
 | `append_system_prompt` | — | Extra text appended to evaluator's system prompt |
 | `include_trajectory` | `false` | Include ATIF trajectory data in evaluation (opt-in) |
 
-Backends are pluggable via the `EvaluatorBackend` Protocol in `src/nasde_toolkit/evaluator_backends/protocol.py`. Both current backends spawn a CLI subprocess — not a Python SDK call — so the evaluator inherits the user's existing CLI authentication (OAuth subscription or API key). This avoids Anthropic's SDK-billing restrictions on subscription accounts: running `claude -p` under your shell is billed the same as interactive use.
+The `cursor` backend ignores `max_turns` and `allowed_tools` (it always runs read-only via `--mode ask`; a custom `allowed_tools` is warned about).
+
+Backends are pluggable via the `EvaluatorBackend` Protocol in `src/nasde_toolkit/evaluator_backends/protocol.py`. All backends spawn a CLI subprocess — not a Python SDK call — so the evaluator inherits the user's existing CLI authentication (OAuth subscription or API key). This avoids Anthropic's SDK-billing restrictions on subscription accounts: running `claude -p` under your shell is billed the same as interactive use.
 
 - `ClaudeSubprocessBackend` invokes `claude -p --output-format json --model <model> --max-turns <n> --allowedTools ... [--append-system-prompt ...] [--mcp-config ...] [--add-dir ...]`. The `--bare` flag is deliberately omitted so the CLI reads OAuth tokens from the keychain and auto-discovers skills.
 - `CodexSubprocessBackend` invokes `codex exec --json --full-auto --skip-git-repo-check --color never --model <model>` and parses the JSONL event stream emitted to stdout.
+- `CursorSubprocessBackend` invokes `cursor-agent -p --output-format json --trust --mode ask --model <model>` (`--mode ask` is the read-only mode; `allowed_tools` is warned about and ignored, `max_turns` is ignored). `skills_dir`, `mcp_config` and `append_system_prompt` are staged into a temp cwd (`.cursor/skills`, `.cursor/mcp.json`, an always-apply `.cursor/rules/nasde-judge.mdc`) with the workspace added via `--add-dir`; each staged MCP server is approved with `cursor-agent mcp enable <name>` there and its tool calls are allowed by a temp-cwd `.cursor/cli.json` (`Mcp(<name>:*)`); the prompt then names the workspace and trajectory by absolute path (ADR-015).
 
 When `include_trajectory` is set to `true`, the evaluator prompt includes a reference to the agent's ATIF trajectory file (`agent/trajectory.json`), and the trial directory is added to the backend's `--add-dir` set so the evaluator can read it. This enables assessment dimensions that evaluate the agent's process (tool usage, efficiency, decision-making) alongside the final output. The trajectory file is not preprocessed — the evaluator reads it directly via the Read tool.
 
@@ -263,7 +266,7 @@ When `mcp_config` is set, its path is passed through to the backend CLI (`--mcp-
 
 ### Token & cost economics ([ADR-011](docs/adr/011-token-cost-metrics.md))
 
-Independently of the LLM judge, each trial's **token usage and cost** are read from the agent's `agent/trajectory.json` `final_metrics` (which Harbor writes for both Claude and Codex). A single extractor (`token_metrics.py`) computes `input = total_prompt_tokens` (full, cache included), `output = total_completion_tokens + reasoning_output_tokens`, the cache read/write volumes, and a **cache-aware USD cost** (ADR-014): fresh input at the full rate, cache writes at the cache-write rate, cache reads at the cached rate — what the API would bill for the run. The raw volumes stay in `token_usage`, so the cache-free ceiling is derivable offline; the scalar efficiency ratios were removed (ADR-011) — models are compared as a quality-vs-cost Pareto front. The same extractor feeds both the run path (`evaluator.py` → `assessment_summary.json`) and the export path (`results_exporter.py` → `metrics.json`), so they cannot diverge. Prices come from a versioned catalog merged per model from three layers (ADR-013): `<project>/pricing.toml` > `~/.nasde/pricing.toml` > the bundled `pricing.toml`; `nasde pricing show [--show-source]` prints the effective catalog. An unpriced model leaves cost null (token metrics still computed). `nasde run` prints a per-`(agent, model, reasoning effort)` cost table after assessment completes, followed by the prices used for the models in the run.
+Independently of the LLM judge, each trial's **token usage and cost** are read from the agent's `agent/trajectory.json` `final_metrics` (which Harbor writes for Claude, Codex and Cursor). A single extractor (`token_metrics.py`) computes `input = total_prompt_tokens` (full, cache included), `output = total_completion_tokens + reasoning_output_tokens`, the cache read/write volumes, and a **cache-aware USD cost** (ADR-014): fresh input at the full rate, cache writes at the cache-write rate, cache reads at the cached rate — what the API would bill for the run. The raw volumes stay in `token_usage`, so the cache-free ceiling is derivable offline; the scalar efficiency ratios were removed (ADR-011) — models are compared as a quality-vs-cost Pareto front. The same extractor feeds both the run path (`evaluator.py` → `assessment_summary.json`) and the export path (`results_exporter.py` → `metrics.json`), so they cannot diverge. Prices come from a versioned catalog merged per model from three layers (ADR-013): `<project>/pricing.toml` > `~/.nasde/pricing.toml` > the bundled `pricing.toml`; `nasde pricing show [--show-source]` prints the effective catalog. An unpriced model leaves cost null (token metrics still computed), except `cursor/*` models, which fall back to Harbor's own trajectory cost; every trial records `cost_source` (`pricing.toml`, `harbor:<source>` or null) and the run summary marks Harbor estimates with `*` (ADR-015). `nasde run` prints a per-`(agent, model, reasoning effort)` cost table after assessment completes, followed by the prices used for the models in the run.
 
 ---
 
@@ -289,14 +292,12 @@ classDiagram
     class ConfigurableClaude {
         -_sandbox_files: dict~str, str~
         +setup(environment)
-        -_ensure_dns_resolution(environment)
         -_upload_sandbox_files(environment)
         +name() str
     }
     class ConfigurableCodex {
         -_sandbox_files: dict~str, str~
         +setup(environment)
-        -_ensure_dns_resolution(environment)
         -_upload_sandbox_files(environment)
         +name() str
     }
@@ -304,27 +305,42 @@ classDiagram
         -_sandbox_files: dict~str, str~
         +setup(environment)
         -_inject_oauth_if_needed(environment)
-        -_ensure_dns_resolution(environment)
+        -_upload_sandbox_files(environment)
+        +name() str
+    }
+    class CursorCli {
+        <<Harbor built-in>>
+        +setup(environment)
+        +run(instruction)
+    }
+    class ConfigurableCursor {
+        -_sandbox_files: dict~str, str~
+        +setup(environment)
         -_upload_sandbox_files(environment)
         +name() str
     }
     ClaudeCode <|-- ConfigurableClaude
     Codex <|-- ConfigurableCodex
     GeminiCli <|-- ConfigurableGemini
+    CursorCli <|-- ConfigurableCursor
 
     note for ConfigurableClaude "Injects CLAUDE.md and .claude/skills/ via sandbox_files"
     note for ConfigurableCodex "Injects AGENTS.md via sandbox_files\nSkills go through Harbor's native skill injection"
     note for ConfigurableGemini "Injects GEMINI.md via sandbox_files\nSkills go through Harbor's native skill injection\nAuto-injects OAuth creds from ~/.gemini/oauth_creds.json"
+    note for ConfigurableCursor "Injects AGENTS.md via sandbox_files\nSkills go through Harbor's native skill injection\nAttaches step metrics for Opik (run totals on the last agent step\nwhen cursor-agent sends no per-call usage)\nBlocks Cursor account plugin downloads in run()\n(files at ~/.cursor/plugins/cache and marketplaces)"
 ```
 
-Harbor natively handles auth, MCP servers, model selection, and timeout for all agents. `ConfigurableClaude`, `ConfigurableCodex`, and `ConfigurableGemini` each add declarative file mapping from host to the sandbox via `sandbox_files` in `harbor_config.json`, plus a DNS resolution fix for cloud sandboxes. `ConfigurableGemini` additionally handles OAuth credential injection. The agent type is declared in the variant's `variant.toml` (`agent = "claude" | "codex" | "gemini"`), which selects the agent class.
+Harbor natively handles auth, MCP servers, model selection, and timeout for all agents. `ConfigurableClaude`, `ConfigurableCodex`, `ConfigurableGemini` and `ConfigurableCursor` each add declarative file mapping from host to the sandbox via `sandbox_files` in `harbor_config.json`, plus a DNS resolution fix for cloud sandboxes; both steps are shared in `agents/sandbox_setup.py`. `ConfigurableGemini` additionally handles OAuth credential injection. `ConfigurableCursor` additionally blocks the plugins of the Cursor account behind `CURSOR_API_KEY`: at the start of `run()`, as the user that launches `cursor-agent`, it puts an empty regular file at the two plugin download paths (`~/.cursor/plugins/cache`, `~/.cursor/plugins/marketplaces`) and fails the trial rather than delete existing data there. Account plugins are excluded; workspace skills still load (Cursor's built-ins, nasde's skills, skills in the task repository) (ADR-015 §11). The agent type is declared in the variant's `variant.toml` (`agent = "claude" | "codex" | "gemini" | "cursor"`), which selects the agent class.
 
 ### Skill routing per agent (ADR-012)
 
 Claude Code discovers skills from its working directory, so Claude skills ride `sandbox_files`
 into `/app/.claude/skills/<name>/` (and `~/.claude/skills/<name>/`). Codex and Gemini discover
 skills **only from a HOME-scoped directory** (`$HOME/.agents/skills`, `~/.gemini/skills`), never
-from `/app`. Their skills are therefore not uploaded as sandbox files: nasde lists the skill
+from `/app`. Cursor is routed the same way (`~/.cursor/skills`), but `cursor-agent` also reads
+workspace skill dirs (`.cursor/skills`, `.claude/skills`, `.agents/skills`, ...), so for a Cursor
+agent `[[skill]]` / `[nasde.plugin]` skills are not also staged into `/app/.claude/skills/` (they
+were listed twice in a live run, ADR-015 §3). Their skills are therefore not uploaded as sandbox files: nasde lists the skill
 directories in Harbor's native `config.agent.skills` (`runner._collect_native_skill_dirs`), and
 Harbor copies them into the HOME-scoped location inside the agent's `run()`. The list is
 regenerated each run and tracked via `_nasde_derived_skills`, so a removed skill drops out and a
@@ -337,13 +353,14 @@ hand-authored entry is preserved.
 Each benchmark defines its **own set of variants** — there are no globally shared variants. A variant represents a specific agent configuration to be compared against other variants on the same set of tasks.
 
 Each variant is a directory under `variants/<variant-name>/` containing:
-- `variant.toml` — **required**, declares the agent type (`agent = "claude"`, `agent = "codex"`, or `agent = "gemini"`) and the `model` (required, no project-level default). Optional: `reasoning_effort`, `tasks` (restricts the variant to the listed tasks) and `[[skill]]` entries (skill-by-reference, below)
+- `variant.toml` — **required**, declares the agent type (`agent = "claude"`, `agent = "codex"`, `agent = "gemini"` or `agent = "cursor"`) and the `model` (required, no project-level default). Optional: `reasoning_effort`, `tasks` (restricts the variant to the listed tasks) and `[[skill]]` entries (skill-by-reference, below)
 - `CLAUDE.md` — Claude Code instructions injected into `/app/CLAUDE.md` (for Claude variants)
-- `AGENTS.md` — Codex instructions injected into `/app/AGENTS.md` (for Codex variants)
+- `AGENTS.md` — Codex and Cursor instructions injected into `/app/AGENTS.md` (for Codex and Cursor variants)
 - `GEMINI.md` — Gemini CLI instructions injected into `/app/GEMINI.md` (for Gemini variants)
 - `skills/` — Claude skill snapshots, each `skills/<name>/` injected whole (including `references/` and sibling files) into `/app/.claude/skills/<name>/` (optional)
 - `agents_skills/` — Codex skill snapshots, each `agents_skills/<name>/` registered through Harbor's native skill injection into `$HOME/.agents/skills/<name>/` (optional)
 - `gemini_skills/` — Gemini skill snapshots, each `gemini_skills/<name>/` registered through Harbor's native skill injection into `~/.gemini/skills/<name>/` (optional)
+- `cursor_skills/` — Cursor skill snapshots, each `cursor_skills/<name>/` registered through Harbor's native skill injection into `~/.cursor/skills/<name>/` (optional)
 - `harbor_config.json` — agent import path, `sandbox_files` mapping and native `skills` list (auto-generated from `variant.toml` if absent)
 - `claude_config.json` — MCP server configuration, Claude only (optional)
 
@@ -361,7 +378,7 @@ Two declarations bring skills and tools into the sandbox without copying them un
 - **`[[skill]]` in `variant.toml`** references a whole skill directory by path (optional git
   `ref`, read from a temporary worktree). It is routed per agent exactly like a snapshot skill:
   staged into `/app/.claude/skills/<name>/` for Claude, added to the native `skills` list for
-  Codex and Gemini.
+  Codex, Gemini and Cursor.
 - **`[nasde.plugin]` in `task.toml`** ships a local Claude Code plugin (a directory with
   `.claude-plugin/plugin.json`). `docker.ensure_task_plugin()` stages the plugin tree into the
   active Docker build context and appends a fenced `COPY` + build stage to the Dockerfile;
@@ -603,6 +620,7 @@ src/nasde_toolkit/
     protocol.py            # EvaluatorBackend Protocol + factory
     claude_subprocess.py   # `claude -p --output-format json` backend (default)
     codex_subprocess.py    # `codex exec --json --full-auto` backend
+    cursor_subprocess.py   # `cursor-agent -p --mode ask` backend
   eval_migration.py        # Hidden `nasde migrate-evals` — normalizes legacy single-file evaluations
   workspace_diff.py        # Agent diff capture (`git diff HEAD` + untracked) for the judge and exports
   token_metrics.py         # Token usage + cost from trajectory final_metrics (ADR-011/014)
@@ -620,4 +638,5 @@ src/nasde_toolkit/
     configurable_claude.py # Harbor-compatible Claude Code agent with sandbox file injection
     configurable_codex.py  # Harbor-compatible Codex agent with sandbox file injection
     configurable_gemini.py # Harbor-compatible Gemini CLI agent with sandbox file injection + OAuth
+    configurable_cursor.py # Harbor-compatible Cursor CLI agent with sandbox file injection + per-step metrics
 ```

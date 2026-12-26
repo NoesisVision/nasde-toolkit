@@ -38,6 +38,14 @@ class ModelPrice:
     as_of: str = ""
     source: str = ""
 
+    @property
+    def cache_read_rate(self) -> float:
+        return self.cached_input_per_1m if self.cached_input_per_1m is not None else self.input_per_1m
+
+    @property
+    def cache_write_rate(self) -> float:
+        return self.cache_write_per_1m if self.cache_write_per_1m is not None else self.input_per_1m
+
 
 @dataclass
 class PricingLayer:
@@ -73,13 +81,11 @@ def compute_cost_usd(
             f"Add it to pricing.toml to enable cost metrics.[/yellow]"
         )
         return None
-    read_rate = price.cached_input_per_1m if price.cached_input_per_1m is not None else price.input_per_1m
-    write_rate = price.cache_write_per_1m if price.cache_write_per_1m is not None else price.input_per_1m
     fresh_tokens = max(input_tokens - cache_read_tokens - cache_write_tokens, 0)
     return (
         fresh_tokens / 1_000_000 * price.input_per_1m
-        + cache_write_tokens / 1_000_000 * write_rate
-        + cache_read_tokens / 1_000_000 * read_rate
+        + cache_write_tokens / 1_000_000 * price.cache_write_rate
+        + cache_read_tokens / 1_000_000 * price.cache_read_rate
         + output_tokens / 1_000_000 * price.output_per_1m
     )
 

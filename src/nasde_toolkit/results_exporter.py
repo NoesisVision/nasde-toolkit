@@ -74,6 +74,8 @@ def _write_pricing_used(dest: Path, trial_dirs: list[Path], project_dir: Path | 
         report[model] = {
             "input_per_1m": price.input_per_1m,
             "output_per_1m": price.output_per_1m,
+            "cached_input_per_1m": price.cache_read_rate,
+            "cache_write_per_1m": price.cache_write_rate,
             "as_of": price.as_of,
             "layer": layer,
         }

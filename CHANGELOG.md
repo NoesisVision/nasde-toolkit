@@ -49,6 +49,9 @@ See [docs/RELEASING.md](docs/RELEASING.md) for the release procedure.
   preflight validates with unknown kwargs forbidden. ([#88])
 
 ### Fixed
+- `nasde results-export` includes the effective cache read and write rates in
+  `pricing_used.json` so exported token counts and prices suffice to reproduce
+  each trial’s cost. ([#106])
 - `--with-opik` records one span per agent step. Each step was emitted twice,
   which doubled the token totals Opik shows for Codex runs; nasde's own
   `assessment_summary.json` / `metrics.json` economics were not affected.
@@ -767,3 +770,4 @@ Initial release under the **nasde-toolkit** name (rebrand from
 [#101]: https://github.com/NoesisVision/nasde-toolkit/pull/101
 [gh-litellm-2026-04]: https://github.com/BerriAI/litellm/security/advisories/GHSA-xqmj-j6mv-4862
 [#102]: https://github.com/NoesisVision/nasde-toolkit/pull/102
+[#106]: https://github.com/NoesisVision/nasde-toolkit/pull/106

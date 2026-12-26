@@ -152,20 +152,22 @@ ERROR: could not load pricing override /Users/you/.nasde/pricing.toml
 
 #### Self-contained audit
 
-Every `nasde results-export` also writes a `pricing_used.json` next to the exported trials — the effective rate and source layer for each model priced in that batch:
+`nasde results-export` writes `pricing_used.json` next to the exported trials. It records the effective rates and source layer for each model priced in the batch. This example uses a project override that sets only the input and output rates.
 
 ```json
 {
   "claude-sonnet-5-5": {
     "input_per_1m": 1.5,
     "output_per_1m": 8.0,
+    "cached_input_per_1m": 1.5,
+    "cache_write_per_1m": 1.5,
     "as_of": "2026-11-28",
     "layer": "project"
   }
 }
 ```
 
-So a report carries its own pricing provenance. The `nasde run` summary prints the same "Pricing used" table for the models in the run.
+An omitted cache rate takes the input rate. An explicit zero stays zero. Use these four rates with `token_usage` in each trial’s `metrics.json` to check its `cost_usd` without the original catalog.
 
 :::note[Editing the bundled catalog directly]
 You can still edit the bundled `src/nasde_toolkit/pricing.toml` from a source checkout (`uv sync`). After a PyPI install (`uv tool install` / pipx) the bundled file lives inside an isolated environment and is overwritten on upgrade — so prefer a `pricing.toml` override (above), which survives upgrades, or contribute the rate upstream.

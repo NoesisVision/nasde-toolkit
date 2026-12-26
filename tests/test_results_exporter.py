@@ -370,7 +370,23 @@ def test_export_writes_pricing_used_with_layer(job_dir: Path, tmp_path: Path, em
 
     assert "claude-sonnet-5-5" in report
     assert report["claude-sonnet-5-5"]["input_per_1m"] == 0.5
+    assert report["claude-sonnet-5-5"]["cached_input_per_1m"] == 0.5
+    assert report["claude-sonnet-5-5"]["cache_write_per_1m"] == 0.5
     assert report["claude-sonnet-5-5"]["layer"] == "project"
+
+
+def test_export_preserves_explicit_cache_rates_including_zero(
+    job_dir: Path, tmp_path: Path, empty_user_layer: Path
+) -> None:
+    (tmp_path / "pricing.toml").write_text(
+        _model_block("claude-sonnet-5-5", 2.0, 10.0) + "cached_input_per_1m = 0.0\ncache_write_per_1m = 3.0\n"
+    )
+    dest = tmp_path / "export"
+    export_results([job_dir], dest, project_dir=tmp_path)
+    rates = json.loads((dest / "pricing_used.json").read_text())["claude-sonnet-5-5"]
+
+    assert rates["cached_input_per_1m"] == 0.0
+    assert rates["cache_write_per_1m"] == 3.0
 
 
 def test_export_pricing_used_layer_bundled(job_dir: Path, tmp_path: Path, empty_user_layer: Path) -> None:

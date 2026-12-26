@@ -518,7 +518,7 @@ flowchart TB
     subgraph S5["5. On demand"]
         direction LR
         EXPORT["nasde results-export, DIR/JOB__TRIAL/<br/>metrics.json, assessment_eval_N.json,<br/>assessment_summary.json, trajectory.json,<br/>changes.patch, verifier_stdout.txt, reward.txt"]
-        PRICES["DIR/pricing_used.json<br/>rate, as_of and layer per model"]
+        PRICES["DIR/pricing_used.json<br/>input, output and cache rates,<br/>as_of and layer per model"]
         CALIB["nasde calibrate publish<br/>one PR per trial: agent patch +<br/>.calibration/ with rubric and assessments"]
     end
 
